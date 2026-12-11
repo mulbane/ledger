@@ -42,13 +42,19 @@
 </section>
 <section class="card" style="overflow-x:auto">
   <h2>Instance settings</h2>
-  <table>
+  <table class="settings-table">
     <thead><tr><th>Setting</th><th>Value</th><th>From</th></tr></thead>
     <tbody>{% for r in rows %}<tr><td><code>{{ r.name }}</code></td><td>{{ r.value }}</td><td class="why">{{ r.source }}</td></tr>{% endfor %}</tbody>
   </table>
 </section>
 {% endblock %}
 {% block style %}
+  @media (max-width:560px) {
+    .settings-table thead { display:none; }
+    .settings-table tr { display:grid; grid-template-columns:minmax(0,45%) minmax(0,1fr); border-bottom:1px solid var(--line); padding:6px 0; }
+    .settings-table td { border:0; padding:2px 8px; overflow-wrap:anywhere; }
+    .settings-table td:nth-child(3) { grid-column:2; padding-top:0; font-size:12px; }
+  }
   td:first-child code { white-space:nowrap; }
   .sso-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:14px; }
   .sso-actions label.check { display:inline-flex; flex-direction:row; gap:6px; align-items:center; font-size:13px; margin:0; }
