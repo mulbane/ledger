@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{# Connect a machine, API tokens, then every effective setting, read-only. Secrets are masked. #}
+{% block header %}
+<div class="head"><h1>Settings</h1>
+<p class="sub">Instance settings are read-only here: they come from {% if config_file %}<code>{{ config_file }}</code>{% else %}<code>ledger.toml</code> (none found){% endif %} or <code>LEDGER_*</code> environment variables; the environment wins. Per-project values are on each project's page. Version {{ version }}.</p></div>
+{% endblock %}
+{% block body %}
+{% if note %}<p class="card">{{ note }}</p>{% endif %}
+{% include "_connect.html" %}
+<section class="card" id="tokens">
+  <h2>API tokens</h2>
+  <p class="why">MCP and the time hook use these. Each is shown once, when it's made; only its hash is kept. <a href="#connect">Connect</a>, above, makes one and sets a machine up in one step; make one here for anything else.</p>
+  {% if new_token %}<div class="shown-once">
+    <p><strong>{{ new_name }}</strong>: copy it now. It won't be shown again.</p>
+    <div class="copyline"><code id="new-token">{{ new_token }}</code><button type="button" data-copy="new-token">Copy</button></div>
+  </div>{% endif %}
+  {% if boot_token and not boot_token.adopted %}<p class="why"><strong>One more token is set by <code>LEDGER_API_TOKEN</code></strong> (<code>{{ boot_token.prefix }}…</code>) and works everywhere. To see it here and revoke it from the board, keep it as a named token: <code>printf '%s' "$LEDGER_API_TOKEN" | ledger token adopt --name laptop</code>, then remove the variable.</p>{% endif %}
+  {% if tokens %}<div style="overflow-x:auto"><table>
+    <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+    <tbody>{% for t in tokens %}<tr>
+      <td>{{ t.name }}</td><td><code>{{ t.prefix }}…</code></td><td>{{ t.created_at|when }}</td>
+      <td>{% if t.last_used_at %}{{ t.last_used_at|when }}{% else %}<span class="why">never</span>{% endif %}</td>
+      <td style="text-align:right">{% if t.revoked_at %}<span class="why">revoked {{ t.revoked_at|when }}</span>{% else %}<form method="post" action="/settings/tokens/{{ t.id }}/revoke" style="margin:0" onsubmit="return confirm('Revoke this token? Anything using it stops working.')"><button type="submit">Revoke</button></form>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>{% else %}<p class="why">No tokens yet.</p>{% endif %}
+  <form method="post" action="/settings/tokens" class="inline" style="margin-top:12px">
+    <label>Name<input name="name" maxlength="100" placeholder="what it's for, e.g. laptop" required></label>
+    <button type="submit" class="primary">Create token</button>
+  </form>
+</section>
+{% include "_sso.html" %}
+<section class="card" id="export">
+  <h2>Export</h2>
+  <p class="why">Your data out, any time. Time is what's billed, as the Time page shows it. Everything is every record as JSON, without passwords, tokens or secrets.</p>
+  <form method="get" action="/export/time.csv" class="inline">
+    <label>From<input type="date" name="start" required></label>
+    <label>To<input type="date" name="end" required></label>
+    <label>Client<input name="client" placeholder="every client" size="14"></label>
+    <button type="submit">Time as CSV</button>
+  </form>
+  <p style="margin-top:12px"><a class="btn" href="/export/ledger.json">Everything as JSON</a></p>
+</section>
+<section class="card" style="overflow-x:auto">
+  <h2>Instance settings</h2>
+  <table>
+    <thead><tr><th>Setting</th><th>Value</th><th>From</th></tr></thead>
+    <tbody>{% for r in rows %}<tr><td><code>{{ r.name }}</code></td><td>{{ r.value }}</td><td class="why">{{ r.source }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endblock %}
+{% block style %}
+  td:first-child code { white-space:nowrap; }
+  .sso-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:14px; }
+  .sso-actions label.check { display:inline-flex; flex-direction:row; gap:6px; align-items:center; font-size:13px; margin:0; }
+  .sso-actions label.check input { width:auto; margin:0; }
+  .sso-actions form.inline { display:inline-flex; gap:10px; align-items:center; flex-wrap:wrap; margin:0; }
+  .tools { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:8px; }
+  .tool { font-size:14px; color:var(--fg); display:flex; align-items:center; gap:6px; }
+{% endblock %}
+{% block scripts %}<script>
+// The default name follows the tool until it's been edited.
+(() => {
+  const form = document.getElementById("connect-form"), name = document.getElementById("c-name");
+  const machine = {{ machine|tojson }};
+  let auto = name.value;
+  form.querySelectorAll("input[name=tool]").forEach((r) => r.addEventListener("change", () => {
+    if (name.value === auto) { auto = `${r.dataset.label} on ${machine}`; name.value = auto; }
+  }));
+})();
+</script>{% endblock %}

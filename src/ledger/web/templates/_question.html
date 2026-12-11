@@ -1,0 +1,10 @@
+{# One standing question with Done. `q`: from work.open_questions. #}
+<div class="question">
+  <p>{{ q.question }}</p>
+  <p class="why">{% if q.tracker_id %}<span class="tid">{{ q.tracker_id }}</span> · {% endif %}{% if q.ask %}ask {{ q.ask }} · {% endif %}{{ q.project }} · {{ q.asked|ago(now) }} ago</p>
+  <form method="post" action="/questions/{{ q.id }}/done" class="inline">
+    <input type="hidden" name="back" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+    <input name="answer" placeholder="Answer, if you want it remembered" maxlength="{{ settings().question_max }}" style="flex:1;min-width:12em">
+    <button type="submit">Done</button>
+  </form>
+</div>

@@ -1,0 +1,10 @@
+{
+  "session_id": "00000003-0000-4000-8000-000000000003",
+  "turn_id": "00000005-0000-4000-8000-000000000005",
+  "transcript_path": "/home/dev/.codex/sessions/2026/12/11/rollout-2026-12-11T03-56-58-00000003-0000-4000-8000-000000000003.jsonl",
+  "cwd": "/home/dev/billing-api",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-fake",
+  "permission_mode": "default",
+  "prompt": "PROMPT TEXT"
+}

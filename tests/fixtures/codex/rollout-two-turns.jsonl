@@ -1,0 +1,23 @@
+{"timestamp":"2026-12-11T03:56:58.898Z","type":"session_meta","payload":{"session_id":"00000003-0000-4000-8000-000000000003","id":"00000003-0000-4000-8000-000000000003","timestamp":"2026-12-11T03:56:58.481Z","cwd":"/home/dev/billing-api","originator":"codex_exec","cli_version":"0.177.0","source":"exec","thread_source":"user","model_provider":"fake","git":{"commit_hash":"0123456789abcdef0123456789abcdef01234567","branch":"feature/ACME-42-retries"}}}
+{"timestamp":"2026-12-11T03:56:58.901Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_id":"00000004-0000-4000-8000-000000000004","turn_trigger":"exec","parent_turn_id":null,"initiating_agent_path":null,"root_turn_id":"00000004-0000-4000-8000-000000000004"},"turn_id":"00000004-0000-4000-8000-000000000004","root_turn_id":"00000004-0000-4000-8000-000000000004","started_at":1796961418,"model_context_window":258400,"collaboration_mode_kind":"default"}}
+{"timestamp":"2026-12-11T03:56:59.080Z","type":"response_item","payload":{"type":"message"}}
+{"timestamp":"2026-12-11T03:56:59.082Z","type":"response_item","payload":{"type":"message"}}
+{"timestamp":"2026-12-11T03:56:59.093Z","type":"world_state","payload":{}}
+{"timestamp":"2026-12-11T03:56:59.098Z","type":"turn_context","payload":{}}
+{"timestamp":"2026-12-11T03:56:59.100Z","type":"event_msg","payload":{"type":"thread_settings_applied"}}
+{"timestamp":"2026-12-11T03:56:59.332Z","type":"response_item","payload":{"type":"message"}}
+{"timestamp":"2026-12-11T03:56:59.338Z","type":"event_msg","payload":{"type":"item_completed"}}
+{"timestamp":"2026-12-11T03:56:59.526Z","type":"event_msg","payload":{"type":"item_completed"}}
+{"timestamp":"2026-12-11T03:56:59.536Z","type":"response_item","payload":{"type":"message"}}
+{"timestamp":"2026-12-11T03:56:59.543Z","type":"token_usage_record","payload":{}}
+{"timestamp":"2026-12-11T03:56:59.549Z","type":"event_msg","payload":{"type":"token_count"}}
+{"timestamp":"2026-12-11T03:56:59.651Z","type":"event_msg","payload":{"type":"task_complete","root_turn_id":"00000004-0000-4000-8000-000000000004","turn_id":"00000004-0000-4000-8000-000000000004","last_agent_message":"REPLY TEXT","started_at":1796961418,"completed_at":1796961419,"duration_ms":872,"time_to_first_token_ms":745}}
+{"timestamp":"2026-12-11T03:59:45.786Z","type":"event_msg","payload":{"type":"task_started","turn_attribution":{"turn_id":"00000005-0000-4000-8000-000000000005","turn_trigger":"exec","parent_turn_id":null,"initiating_agent_path":null,"root_turn_id":"00000005-0000-4000-8000-000000000005"},"turn_id":"00000005-0000-4000-8000-000000000005","root_turn_id":"00000005-0000-4000-8000-000000000005","started_at":1796961585,"model_context_window":258400,"collaboration_mode_kind":"default"}}
+{"timestamp":"2026-12-11T03:59:45.967Z","type":"turn_context","payload":{}}
+{"timestamp":"2026-12-11T03:59:46.157Z","type":"response_item","payload":{"type":"message"}}
+{"timestamp":"2026-12-11T03:59:46.165Z","type":"event_msg","payload":{"type":"item_completed"}}
+{"timestamp":"2026-12-11T03:59:46.348Z","type":"event_msg","payload":{"type":"item_completed"}}
+{"timestamp":"2026-12-11T03:59:46.355Z","type":"response_item","payload":{"type":"message"}}
+{"timestamp":"2026-12-11T03:59:46.363Z","type":"token_usage_record","payload":{}}
+{"timestamp":"2026-12-11T03:59:46.368Z","type":"event_msg","payload":{"type":"token_count"}}
+{"timestamp":"2026-12-11T03:59:46.470Z","type":"event_msg","payload":{"type":"task_complete","root_turn_id":"00000005-0000-4000-8000-000000000005","turn_id":"00000005-0000-4000-8000-000000000005","last_agent_message":"REPLY TEXT","started_at":1796961585,"completed_at":1796961586,"duration_ms":722,"time_to_first_token_ms":589}}

@@ -1,0 +1,69 @@
+# Ledger with SQLite in a named volume (the default):
+#   docker compose up -d
+#   docker logs ledger                # the one-time setup code for the first user
+#
+# Ledger with Postgres or MariaDB instead: copy .env.example to .env and fill it in, or put these
+# in a file named .env next to this one
+# (Compose reads it on every command, so a later `docker compose up -d` keeps the same database):
+#   COMPOSE_PROFILES=postgres                 # or mariadb
+#   LEDGER_DB_PASSWORD=<a long random password, letters and digits only>
+#   LEDGER_DATABASE_URL=postgresql+psycopg://ledger:<the same password>@postgres:5432/ledger
+#   # MariaDB: LEDGER_DATABASE_URL=mysql+pymysql://ledger:<the same password>@mariadb:3306/ledger
+# then `docker compose up -d`. The password in the URL must be LEDGER_DB_PASSWORD, which the
+# database container is created with.
+services:
+  ledger:
+    image: ghcr.io/mulbane/ledger:${LEDGER_VERSION:-latest}
+    container_name: ledger
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"   # the board and MCP; only this machine can reach it
+    environment:
+      LEDGER_BOARD_URL: ${LEDGER_BOARD_URL:-http://localhost:8000}
+      LEDGER_TIMEZONE: ${LEDGER_TIMEZONE:-UTC}
+      LEDGER_DATABASE_URL: ${LEDGER_DATABASE_URL:-sqlite:////data/ledger.db}
+    volumes:
+      - ledger-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+      mariadb:
+        condition: service_healthy
+        required: false
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ${LEDGER_DB_PASSWORD:-change-me}
+      POSTGRES_DB: ledger
+    volumes:
+      - ledger-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledger"]
+      interval: 5s
+      retries: 10
+
+  mariadb:
+    image: mariadb:11
+    profiles: ["mariadb"]
+    restart: unless-stopped
+    environment:
+      MARIADB_USER: ledger
+      MARIADB_PASSWORD: ${LEDGER_DB_PASSWORD:-change-me}
+      MARIADB_DATABASE: ledger
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - ledger-mariadb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  ledger-data:
+  ledger-pg:
+  ledger-mariadb:

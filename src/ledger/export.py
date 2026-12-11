@@ -1,0 +1,126 @@
+"""Getting your data out: time as CSV (what's billed, as the Time page shows it) and everything as
+JSON. Nothing secret is exported: no password or token hashes, no instance secrets."""
+
+from __future__ import annotations
+
+import csv
+import io
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import inspect, select
+from sqlalchemy.orm import Session
+
+from . import __version__, service, timetrack, work
+from .config import settings
+from .models import (
+    ActivityEvent,
+    Decision,
+    Handoff,
+    Project,
+    Question,
+    StandupNote,
+    Ticket,
+    TimeEntry,
+    TogglDay,
+)
+
+MAX_DAYS = 366
+TIME_COLUMNS = [
+    "date",
+    "start",
+    "end",
+    "minutes",
+    "hours",
+    "client",
+    "project",
+    "ticket",
+    "title",
+    "note",
+    "kind",
+    "entered",
+]
+#: Tables in the JSON export, parents first. Users, API tokens, the write log and Ledger's own
+#: values (session secret, board-set sign-in settings) are left out on purpose.
+TABLES = [
+    Project,
+    Ticket,
+    Handoff,
+    Decision,
+    Question,
+    StandupNote,
+    TimeEntry,
+    TogglDay,
+    ActivityEvent,
+]
+
+
+def _days(start: date, end: date) -> list[date]:
+    if end < start:
+        raise service.WriteRefused("The end date is before the start date.")
+    if (end - start).days >= MAX_DAYS:
+        raise service.WriteRefused(f"At most {MAX_DAYS} days at a time.")
+    return [start + timedelta(days=i) for i in range((end - start).days + 1)]
+
+
+def time_rows(db: Session, client: str | None, start: date, end: date) -> list[dict]:
+    """Billed time, one row per stretch, in local time; every client unless one is named."""
+    tz = ZoneInfo(settings().timezone)
+    clients = sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
+    if client:
+        clients = [c for c in clients if c.lower() == client.lower()]
+    titles = work.titles(db, [p.id for p in service.projects(db)])
+    out = []
+    for d in _days(start, end):
+        for c in clients:
+            v = timetrack.day(db, c, d)
+            entered = bool(v["toggl"]) and not v["toggl"]["changed"]
+            for r in v["rows"]:
+                out.append(
+                    {
+                        "date": d.isoformat(),
+                        "start": r["start"].astimezone(tz).strftime("%H:%M"),
+                        "end": r["end"].astimezone(tz).strftime("%H:%M"),
+                        "minutes": round(r["minutes"]),
+                        "hours": f"{r['minutes'] / 60:.2f}",
+                        "client": c,
+                        "project": r["project"],
+                        "ticket": r["tracker_id"] or "",
+                        "title": titles.get((r["project_id"], r["tracker_id"])) or "",
+                        "note": r.get("note") or "",
+                        "kind": "by hand" if r["kind"] == "entry" else "sessions",
+                        "entered": "yes" if entered else "",
+                    }
+                )
+    return out
+
+
+def time_csv(db: Session, client: str | None, start: date, end: date) -> str:
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=TIME_COLUMNS, lineterminator="\n")
+    w.writeheader()
+    w.writerows(time_rows(db, client, start, end))
+    return buf.getvalue()
+
+
+def _value(v):
+    if isinstance(v, datetime):
+        return (v if v.tzinfo else v.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    return v
+
+
+def everything(db: Session) -> dict:
+    """Every record, table by table, as stored (times in UTC)."""
+    data = {}
+    for model in TABLES:
+        cols = [c.key for c in inspect(model).column_attrs]
+        rows = db.scalars(select(model).order_by(*inspect(model).primary_key)).all()
+        data[model.__tablename__] = [{c: _value(getattr(r, c)) for c in cols} for r in rows]
+    return {
+        "ledger_version": __version__,
+        "exported_at": datetime.now(UTC).isoformat(),
+        "timezone": settings().timezone,
+        "tables": data,
+    }

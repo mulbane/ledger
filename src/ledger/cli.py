@@ -1,0 +1,462 @@
+"""The `ledger` command."""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import typer
+
+app = typer.Typer(no_args_is_help=True, help="Ledger: a work ledger for your AI coding sessions.")
+
+
+def _version(value: bool):
+    if value:
+        from . import __version__
+
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
+@app.callback()
+def _main(
+    version: bool = typer.Option(
+        False, "--version", callback=_version, is_eager=True, help="Show the version and exit."
+    ),
+):
+    """Ledger: a work ledger for your AI coding sessions."""
+
+
+token_app = typer.Typer(no_args_is_help=True, help="API tokens for MCP and the activity hook.")
+app.add_typer(token_app, name="token")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("alembic.runtime.plugins").setLevel(logging.WARNING)
+user_app = typer.Typer(no_args_is_help=True, help="People who sign in to the board (local auth).")
+app.add_typer(user_app, name="user")
+db_app = typer.Typer(no_args_is_help=True, help="The database itself.")
+app.add_typer(db_app, name="db")
+
+
+def _fail(message: str) -> None:
+    typer.echo(message, err=True)
+    raise typer.Exit(1)
+
+
+@app.command()
+def migrate():
+    """Bring the database schema up to date."""
+    from .db import migrate as run
+
+    run()
+    typer.echo("database is up to date")
+
+
+@app.command()
+def serve(
+    host: str = typer.Option(None, help="Default: the host setting (127.0.0.1)"),
+    port: int = typer.Option(None, help="Default: the port setting (8000)"),
+    mcp: bool = typer.Option(None, "--mcp/--no-mcp", help="Serve MCP at /mcp too"),
+):
+    """Run the board (and, by default, MCP at /mcp) in one process."""
+    import uvicorn
+
+    from . import users
+    from .asgi import create_app
+    from .config import settings
+    from .db import check_writable, session
+    from .db import migrate as run_migrations
+    from .web import auth
+
+    s = settings()
+    bind = host or s.host
+    auth.check_bind(bind)
+    check_writable(s.database_url)
+    if s.auto_migrate:
+        run_migrations()
+    if auth.mode() == "local":
+        with session() as db:
+            users.announce(db)
+    uvicorn.run(
+        create_app(mcp),
+        host=bind,
+        port=port or s.port,
+        proxy_headers=True,
+        forwarded_allow_ips=s.trusted_proxies,
+    )
+
+
+@app.command()
+def mcp(
+    host: str = typer.Option(None, help="Default: the host setting"),
+    port: int = typer.Option(8001, help="Port for MCP alone"),
+):
+    """Run only the MCP server over HTTP (bearer token), at /mcp."""
+    import uvicorn
+
+    from .config import settings
+    from .db import migrate as run_migrations
+    from .mcpserver import http_app
+
+    if settings().auto_migrate:
+        run_migrations()
+    uvicorn.run(http_app(), host=host or settings().host, port=port)
+
+
+@app.command()
+def add(
+    project: str,
+    client: str = typer.Option("", help="Who the work is for"),
+    dirs: str = typer.Option("", help="Comma-separated repo folder names"),
+    priority: int = typer.Option(3, help="1 (highest) to 5"),
+    next_step: str = typer.Option("", help="The first next step"),
+):
+    """Add a project."""
+    from . import service
+    from .db import session
+
+    try:
+        with session() as db:
+            p = service.add_project(
+                db,
+                project,
+                client=client or None,
+                dirs=[d.strip() for d in dirs.split(",") if d.strip()],
+                priority=priority,
+                next_step=next_step or None,
+            )
+            typer.echo(f"added {p.name}" + (f" for {p.client}" if p.client else ""))
+    except service.WriteRefused as e:
+        _fail(str(e))
+
+
+@app.command()
+def configure(
+    project: str,
+    client: str = typer.Option(None, help="Who the work is for"),
+    dirs: str = typer.Option(None, help="Comma-separated repo folder names"),
+    priority: int = typer.Option(None, help="1 (highest) to 5"),
+    status: str = typer.Option(None, help="active or parked"),
+    next_step: str = typer.Option(None, help="The project's next step"),
+    rules: str = typer.Option(None, help="Standing rules shown to sessions in the brief"),
+):
+    """Change a project's settings. Pass "" to clear one."""
+    from . import service
+    from .db import session
+
+    fields: dict = {}
+    if client is not None:
+        fields["client"] = client.strip() or None
+    if dirs is not None:
+        fields["dirs"] = [d.strip() for d in dirs.split(",") if d.strip()] or None
+    if priority is not None:
+        fields["priority"] = priority
+    if status is not None:
+        fields["status"] = status
+    if next_step is not None:
+        fields["next_step"] = next_step.strip() or None
+    if rules is not None:
+        fields["rules"] = rules.strip() or None
+    try:
+        with session() as db:
+            p = service.update_project(db, project, source="cli", **fields)
+            typer.echo(
+                f"{p.name}: client={p.client!r} dirs={p.dirs!r} priority={p.priority} "
+                f"status={p.status} next_step={p.next_step!r} rules={p.rules!r}"
+            )
+    except (service.WriteRefused, LookupError) as e:
+        _fail(str(e))
+
+
+@token_app.command("new")
+def token_new(name: str = typer.Option("default", help="What the token is for")):
+    """Make an API token. It's printed once; only its hash is stored."""
+    from . import tokens
+    from .db import session
+
+    with session() as db:
+        row, token = tokens.new(db, name)
+        tid = row.id
+    typer.echo(token)
+    typer.echo(f"token #{tid} ({name}). Shown once: store it now.", err=True)
+
+
+@token_app.command("adopt")
+def token_adopt(name: str = typer.Option(..., help="What the token is for")):
+    """Keep an existing token as a named one, revocable on the board: reads the token from
+    standard input, stores only its hash. E.g. the one set by LEDGER_API_TOKEN, before you
+    remove it from the environment."""
+    import sys
+
+    from . import tokens
+    from .db import session
+
+    token = sys.stdin.readline().strip()
+    try:
+        with session() as db:
+            row = tokens.adopt(db, token, name)
+            db.flush()
+            tid = row.id
+    except ValueError as e:
+        _fail(str(e))
+    typer.echo(f"token #{tid} ({name}) stored; the token itself is unchanged")
+
+
+@token_app.command("list")
+def token_list():
+    """List API tokens (never the tokens themselves)."""
+    from . import tokens
+    from .db import session
+
+    with session() as db:
+        for t in tokens.listing(db):
+            state = f"revoked {t.revoked_at:%Y-%m-%d}" if t.revoked_at else "active"
+            used = f"{t.last_used_at:%Y-%m-%d %H:%M}" if t.last_used_at else "never"
+            typer.echo(f"#{t.id}  {t.prefix}…  {t.name}  {state}  last used {used}")
+
+
+@token_app.command("revoke")
+def token_revoke(token_id: int):
+    """Revoke an API token by its number."""
+    from . import tokens
+    from .db import session
+
+    try:
+        with session() as db:
+            tokens.revoke(db, token_id)
+    except LookupError as e:
+        _fail(str(e))
+    typer.echo(f"token #{token_id} revoked")
+
+
+def _password(confirm: bool = True, from_stdin: bool = False) -> str:
+    # e.g. printf '%s' "$PW" | docker exec -i ledger ledger user create bob --password-stdin
+    if from_stdin:
+        import sys
+
+        return sys.stdin.readline().rstrip("\n")
+    return typer.prompt("Password", hide_input=True, confirmation_prompt=confirm)
+
+
+@user_app.command("create")
+def user_create(
+    name: str,
+    password_stdin: bool = typer.Option(
+        False, "--password-stdin", help="Read the password from standard input (no prompt)"
+    ),
+):
+    """Add a user who can sign in to the board. Prompts for the password, or reads it from
+    standard input with --password-stdin."""
+    from . import users
+    from .db import session
+
+    password = _password(from_stdin=password_stdin)
+    try:
+        with session() as db:
+            users.create(db, name, password)
+    except users.Refused as e:
+        _fail(str(e))
+    typer.echo(f"user {name} created")
+
+
+@user_app.command("passwd")
+def user_passwd(name: str):
+    """Change a user's password (signs out their sessions). Prompts for the new password."""
+    from . import users
+    from .db import session
+
+    password = _password()
+    try:
+        with session() as db:
+            users.set_password(db, name, password)
+    except users.Refused as e:
+        _fail(str(e))
+    typer.echo(f"password changed for {name}")
+
+
+@user_app.command("list")
+def user_list():
+    """List users (never their passwords)."""
+    from sqlalchemy import select
+
+    from .db import session
+    from .models import User
+
+    with session() as db:
+        for u in db.scalars(select(User).order_by(User.id)):
+            last = f"{u.last_login_at:%Y-%m-%d %H:%M}" if u.last_login_at else "never"
+            typer.echo(f"{u.username}  last sign-in {last}")
+
+
+@app.command()
+def backup(path: str):
+    """Copy the database to PATH (SQLite online backup). Otherwise prints the dump command."""
+    import sqlite3
+    from pathlib import Path
+
+    from sqlalchemy.engine import make_url
+
+    from .config import settings
+
+    url = make_url(settings().database_url)
+    if url.get_backend_name() in ("mysql", "mariadb"):
+        typer.echo(
+            "This instance uses MariaDB: back it up with mariadb-dump, for example\n"
+            "  mariadb-dump --single-transaction -h <host> -u <user> -p <database> > ledger.sql\n"
+            "(the same connection details as LEDGER_DATABASE_URL)."
+        )
+        raise typer.Exit(0)
+    if url.get_backend_name() != "sqlite":
+        typer.echo(
+            "This instance uses Postgres: back it up with pg_dump, for example\n"
+            '  pg_dump --format=custom --file ledger.dump "$DATABASE_URL"\n'
+            "(use the same connection details as LEDGER_DATABASE_URL, without the "
+            "+psycopg driver suffix)."
+        )
+        raise typer.Exit(0)
+    source = Path(url.database or "").expanduser()
+    if not source.exists():
+        _fail(f"No database file at {source}.")
+    target = Path(path).expanduser()
+    if target.exists():
+        _fail(f"{target} already exists; pick a new path.")
+    src = sqlite3.connect(str(source))
+    dst = sqlite3.connect(str(target))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    typer.echo(f"backed up {source} to {target}")
+
+
+@db_app.command("move")
+def db_move(
+    to: str = typer.Option(..., "--to", help="The database URL to copy everything to"),
+    force: bool = typer.Option(False, help="Replace whatever the target already holds"),
+):
+    """Copy everything to another database (SQLite, Postgres or MariaDB). The current one is
+    only read, so going back is just not switching."""
+    from sqlalchemy.exc import ArgumentError, DBAPIError
+
+    from . import move
+    from .config import settings
+
+    target = move.masked(to)
+    typer.echo(f"moving to {target}")
+    try:
+        counts = move.move(settings().database_url, to, force=force, say=typer.echo)
+    except move.Refused as e:
+        _fail(str(e))
+    except ImportError as e:
+        _fail(f"{e}: install the driver, e.g. pip install 'ledger[postgres,mariadb]'.")
+    except (ArgumentError, DBAPIError) as e:
+        _fail(f"The move stopped: {getattr(e, 'orig', None) or e}")
+    width = max(len(name) for name in counts)
+    differ = [name for name, (a, b) in counts.items() if a != b]
+    for name, (a, b) in counts.items():
+        typer.echo(f"  {name:<{width}}  {a:>7} → {b:<7} {'DIFFERS' if name in differ else 'ok'}")
+    if differ:
+        _fail(
+            "Row counts differ (was Ledger writing during the move?). Nothing was switched; "
+            "run it again with --force."
+        )
+    typer.echo(
+        f"Every table matches. To switch, restart Ledger with\n  LEDGER_DATABASE_URL={target}"
+    )
+    if "***" in target:
+        typer.echo("(with the real password in place of ***)")
+
+
+@app.command("seed-demo")
+def seed_demo(
+    force: bool = typer.Option(False, help="Seed even if the database already has projects"),
+):
+    """Fill the database with made-up companies, projects, tickets and time (for screenshots)."""
+    from . import demo
+    from .db import session
+
+    with session() as db:
+        try:
+            out = demo.seed(db, force=force)
+        except demo.NotEmpty as e:
+            _fail(str(e))
+    typer.echo(out)
+
+
+@app.command("export")
+def export_cmd(
+    what: str = typer.Argument(..., help="time (CSV) or all (JSON)"),
+    since: str = typer.Option("", help="time: first day, YYYY-MM-DD (default: 30 days ago)"),
+    until: str = typer.Option("", help="time: last day, YYYY-MM-DD (default: today)"),
+    client: str = typer.Option("", help="time: one client (default: every client)"),
+    output: str = typer.Option("", "--output", "-o", help="A file (default: print it)"),
+):
+    """Your data out: billed time as CSV, or every record as JSON (no passwords or tokens)."""
+    import json
+
+    from . import export, service
+    from .config import settings
+    from .db import session
+
+    tz = ZoneInfo(settings().timezone)
+    today = datetime.now(tz).date()
+    try:
+        start = date.fromisoformat(since) if since else today - timedelta(days=30)
+        end = date.fromisoformat(until) if until else today
+    except ValueError:
+        _fail("Dates must be YYYY-MM-DD.")
+    with session() as db:
+        try:
+            if what == "time":
+                text = export.time_csv(db, client or None, start, end)
+            elif what == "all":
+                text = json.dumps(export.everything(db), indent=1) + "\n"
+            else:
+                _fail("Export `time` (CSV) or `all` (JSON).")
+        except service.WriteRefused as e:
+            _fail(str(e))
+    if output:
+        with open(output, "w", encoding="utf-8") as f:
+            f.write(text)
+        typer.echo(f"written to {output}")
+    else:
+        typer.echo(text, nl=False)
+
+
+@app.command("time")
+def time_cmd(
+    day: str = typer.Argument("", help="YYYY-MM-DD, default today"),
+    client: str = typer.Option("", help="Default: every client"),
+):
+    """Print a day's time per client, in billable steps."""
+    from . import service, timetrack
+    from .config import settings
+    from .db import session
+
+    tz = ZoneInfo(settings().timezone)
+    try:
+        d = date.fromisoformat(day) if day else datetime.now(tz).date()
+    except ValueError:
+        _fail("The day must be YYYY-MM-DD.")
+    with session() as db:
+        clients = sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
+        if client:
+            clients = [c for c in clients if c.lower() == client.lower()]
+        if not clients:
+            _fail("No projects yet.")
+        for c in clients:
+            v = timetrack.day(db, c, d)
+            total = v["minutes"]
+            typer.echo(f"{c} — {d.isoformat()} — {int(total // 60)}h {int(total % 60):02d}m")
+            for r in v["rows"]:
+                s, e = r["start"].astimezone(tz), r["end"].astimezone(tz)
+                what = r["tracker_id"] or r["note"] or "no ticket"
+                typer.echo(f"  {s:%H:%M}-{e:%H:%M}  {r['minutes']:>4.0f}m  {r['project']}  {what}")
+            for folder in v["unassigned"]:
+                typer.echo(f"  (folder not matched to a project: {folder})")
+
+
+if __name__ == "__main__":
+    app()

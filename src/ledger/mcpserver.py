@@ -1,0 +1,493 @@
+"""The MCP server coding sessions use: briefs, handoffs, decisions, questions, standups, time.
+
+HTTP behind a bearer token (mounted at /mcp by `ledger serve`, or alone with `ledger mcp`).
+What a session can do is limited by which tools exist: there is no tool to add a project or to
+change its client, folders, priority, status or rules.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date as _date
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+
+from . import service, timetrack, tokens, work
+from .config import settings
+from .db import session
+
+READ = ToolAnnotations(
+    read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+WRITE = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
+SOURCE = "mcp"
+
+
+def instructions() -> str:
+    s = settings()
+    return f"""\
+Ledger records where each piece of work stands, so the next session can pick it up. It keeps
+references only: the ticket's detail lives in the tracker, which you read with your own tools.
+
+At the start of a session, call `list_projects` and then `project_brief` for the project you're
+in. It gives the client, priority, next step, standing rules and the open tickets with states.
+
+For standup notes, call `standup` with the client: it gives the last working day's facts, the
+previous notes, and `todays_notes`: Ledger's own draft for today (kept current until the morning
+cutoff, then saved as the day's notes), or the notes already saved. Write Yesterday / Today /
+Blockers with the tracker's ticket titles, show them to the user, and once they approve them,
+save them with `save_standup`.
+
+When the user decides something that has to go on the tracker, call `record_decision` in that
+same turn, before drafting the post, and `mark_posted` once it's posted. Briefs and standups list
+every decision not yet posted: post or settle those first.
+
+Hand off with `record_handoff`: the ticket (`tracker_id`, like ABC-123), its state
+({", ".join(s.task_states)}) and a next step of at most {s.next_step_max} characters. Nothing
+else: no summaries, code, names of people, hosts, accounts or credentials. Anything that looks
+like a key, token, account number or ARN is refused and nothing is saved.
+"""
+
+
+def _dumps(obj) -> str:
+    return json.dumps(obj, indent=1, default=str)
+
+
+def _today() -> _date:
+    return datetime.now(ZoneInfo(settings().timezone)).date()
+
+
+def build(*, trusted: bool = False) -> MCPServer:
+    server = MCPServer(
+        name="ledger",
+        title=f"{settings().title} work ledger",
+        instructions=instructions(),
+        log_level="WARNING",
+    )
+
+    def run(ctx: Context, fn) -> str:
+        if not trusted and not tokens.valid(
+            tokens.bearer((ctx.headers or {}).get("authorization"))
+        ):
+            raise ToolError("A valid bearer token is required.")
+        try:
+            with session() as db:
+                return _dumps(fn(db))
+        except (LookupError, ValueError, service.WriteRefused) as e:
+            return _dumps({"error": str(e)})
+
+    @server.tool(annotations=READ, structured_output=False)
+    def whats_next(ctx: Context, limit: int = 3) -> str:
+        """The projects to work on next, with each one's most urgent open ticket."""
+        return run(ctx, lambda db: work.whats_next(db, limit))
+
+    @server.tool(annotations=READ, structured_output=False)
+    def list_projects(ctx: Context) -> str:
+        """Every project, with its client and how many tickets are open."""
+        return run(ctx, work.list_projects)
+
+    @server.tool(annotations=READ, structured_output=False)
+    def project_brief(ctx: Context, project: str) -> str:
+        """Client, priority, next step, rules, and the open tickets with their latest state."""
+        return run(ctx, lambda db: work.brief(db, project))
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def record_handoff(
+        ctx: Context,
+        project: str,
+        tracker_id: str,
+        state: str,
+        next_step: str = "",
+        at: str = "",
+        title: str = "",
+        update: str = "",
+        done: str = "",
+        remaining: str = "",
+    ) -> str:
+        """Where a ticket stands: `tracker_id` (ABC-123), `state` (todo, started, in progress,
+        blocked, in review, done), `update` and `next_step`.
+
+        `update`: one plain sentence saying what changed, as you'd say it at standup, e.g. "CI
+        now installs the release packages on the test account; waiting on the platform team's
+        review". What happened and why it matters, not the ticket's title or its state. Never
+        names, code, hostnames or credentials. The standup is written from these.
+        `next_step`: this ticket's own next step, in plain words (at most 140 characters).
+        `at` (YYYY-MM-DD or an ISO time) only to backfill earlier work: when that change really
+        happened. `title`: the ticket's short title from the tracker, the first time you record
+        a ticket. `done` and `remaining` are refused unless this instance allows handoff
+        notes."""
+
+        def fn(db):
+            h = work.record(
+                db,
+                project,
+                tracker_id=tracker_id,
+                state=state,
+                next_step=next_step,
+                at=at,
+                title=title,
+                update=update,
+                source=SOURCE,
+                done=done,
+                remaining=remaining,
+            )
+            db.flush()
+            out = {"recorded": True, "project": h.project.name, "tracker_id": h.tracker_id}
+            if not work.titles(db, [h.project_id]).get((h.project_id, h.tracker_id)):
+                out["title_missing"] = (
+                    f"Ledger has no title for {h.tracker_id}. Record it again with title= "
+                    f"(its short title from the tracker, at most {settings().title_max} "
+                    "characters)."
+                )
+            return out
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def set_next_step(ctx: Context, project: str, next_step: str) -> str:
+        """Set the project's next step (short)."""
+
+        def fn(db):
+            p = service.update_project(db, project, source=SOURCE, next_step=next_step.strip())
+            return {"project": p.name, "next_step": p.next_step}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def standup(ctx: Context, client: str, today: str = "") -> str:
+        """The facts for a client's standup: the last working day before `today` (YYYY-MM-DD,
+        default today), the tickets that moved, what's in progress and blocked, open questions,
+        decisions not yet posted, the previous notes, and `todays_notes`: Ledger's own draft for
+        today, or the notes already saved. On a standup day at or after the cutoff, the first
+        call saves the draft as that day's notes; save_standup with approval still replaces
+        them."""
+        day = _date.fromisoformat(today) if today else None
+
+        def fn(db):
+            facts = work.standup(db, client, day)
+            if day is None:
+                t = work.todays_notes(db, client)
+                n = t.get("notes")
+                keys = ("wins", "yesterday", "today", "blockers", "details")
+                facts["todays_notes"] = {
+                    "state": t["state"],
+                    **(
+                        {k: getattr(n, k) for k in keys}
+                        if n
+                        else {k: t["draft"][k] for k in keys[:4]}
+                    ),
+                }
+            return facts
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def save_standup(
+        ctx: Context,
+        client: str,
+        date: str,
+        yesterday: str,
+        today: str,
+        blockers: str = "",
+        wins: str = "",
+        details: str = "",
+    ) -> str:
+        """Save standup notes for a day (YYYY-MM-DD), only after the user approves them.
+        `wins`: the positives to lead with. `details`: short facts to answer likely questions.
+        Saving again that day replaces them. Nothing that looks like a key, token, account
+        number or ARN."""
+
+        def fn(db):
+            n = work.save_standup(
+                db,
+                client,
+                date,
+                yesterday=yesterday,
+                today=today,
+                blockers=blockers,
+                wins=wins,
+                details=details,
+                source=SOURCE,
+            )
+            db.flush()
+            return {"saved": True, "client": n.client, "date": n.day.isoformat()}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def record_decision(ctx: Context, project: str, tracker_id: str, text: str) -> str:
+        """The user decided something that has to go on the tracker: record it in the same turn,
+        before drafting the post. Short, no people's names. It appears in every brief and
+        standup until you call mark_posted with the id this returns."""
+
+        def fn(db):
+            d = work.record_decision(db, project, tracker_id=tracker_id, text=text, source=SOURCE)
+            db.flush()
+            return {"recorded": True, "id": d.id, "tracker_id": d.tracker_id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def mark_posted(ctx: Context, id: int) -> str:
+        """The decision with this id is now on the tracker: it leaves briefs and standups."""
+
+        def fn(db):
+            d = work.mark_posted(db, id, source=SOURCE)
+            return {"posted": True, "id": d.id, "tracker_id": d.tracker_id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def drop_decision(ctx: Context, id: int, reason: str) -> str:
+        """Remove a decision recorded by mistake (a duplicate, or one reversed), with the reason.
+        Never mark such a decision posted: that would claim a post that didn't happen."""
+
+        def fn(db):
+            work.drop_decision(db, id, reason=reason, source=SOURCE)
+            return {"dropped": True, "id": id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def record_question(
+        ctx: Context, project: str, question: str, tracker_id: str = "", ask: str = ""
+    ) -> str:
+        """A question the user should take into their conversations: written to stand on its
+        own, with the ticket if there is one and who to ask as a role, not a name. It stays in
+        briefs, standups and the today view until it's ticked off."""
+
+        def fn(db):
+            q = work.record_question(
+                db, project, text=question, tracker_id=tracker_id, ask=ask, source=SOURCE
+            )
+            db.flush()
+            return {"recorded": True, "id": q.id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def answer_question(ctx: Context, id: int, answer: str = "") -> str:
+        """Tick off a question the user says is answered, with the answer in a line if given."""
+
+        def fn(db):
+            q = work.answer_question(db, id, answer=answer, source=SOURCE)
+            return {"answered": True, "id": q.id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=READ, structured_output=False)
+    def time_day(ctx: Context, client: str, date: str = "") -> str:
+        """A client's time for a day (YYYY-MM-DD, default today), ready to enter into a time
+        tracker: start and end (24-hour, the instance's timezone), minutes, project and ticket per
+        row, and whether the day was already entered. Before entering it, settle `to_settle` with
+        the user: `possible` time (keep or drop: settle_possible), `without_ticket` rows (give
+        them a ticket: correct_time) and proposals (kept or dropped on the Time page). Ask about
+        `gaps` (meetings or work outside a session?) and `unassigned_folders` too; they don't
+        block."""
+
+        def fn(db):
+            d = _date.fromisoformat(date) if date else _today()
+            return timetrack.for_session(timetrack.day(db, service.client_name(db, client), d))
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=READ, structured_output=False)
+    def time_week(ctx: Context, client: str, date: str = "") -> str:
+        """The week (Monday to Sunday) containing `date`: each day's total, whether it was entered
+        yet or changed since, and proposals waiting."""
+
+        def fn(db):
+            d = _date.fromisoformat(date) if date else _today()
+            w = timetrack.week(db, service.client_name(db, client), d)
+            return {
+                "week_of": w["monday"].isoformat(),
+                "days": [
+                    {
+                        "date": x["day"].isoformat(),
+                        "minutes": round(x["minutes"]),
+                        "entered": bool(x["toggl"]) and not x["toggl"]["changed"],
+                        "changed_since_entered": bool(x["toggl"] and x["toggl"]["changed"]),
+                        "proposals_waiting": x["proposals"],
+                    }
+                    for x in w["days"]
+                ],
+            }
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def mark_entered(ctx: Context, client: str, date: str, settled: bool = False) -> str:
+        """After entering a day's rows into Toggl (and checking them there): remember it, so the
+        day isn't entered twice. A later change to that day shows as changed since entered.
+        Refused while the day has anything in `to_settle` (see time_day), unless the user said
+        to enter the day as it is: then pass settled=true."""
+
+        def fn(db):
+            t = timetrack.mark_entered(
+                db,
+                service.client_name(db, client),
+                _date.fromisoformat(date),
+                source=SOURCE,
+                settled=settled,
+            )
+            return {"entered": True, "date": t.day.isoformat(), "minutes": round(t.minutes)}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def settle_possible(
+        ctx: Context, client: str, date: str, id: str, keep: bool, tracker_id: str = ""
+    ) -> str:
+        """Possible time from time_day (quick prompts with long gaps, not counted): keep it (as
+        time entered by hand, with its ticket or `tracker_id`) or drop it (not suggested again).
+        Only as the user says, never on your own judgement."""
+
+        def fn(db):
+            done = timetrack.settle_possible(
+                db,
+                service.client_name(db, client),
+                _date.fromisoformat(date),
+                id,
+                keep,
+                tracker_id or None,
+            )
+            return {"done": done}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def record_time(
+        ctx: Context, project: str, start: str, end: str, tracker_id: str = "", note: str = ""
+    ) -> str:
+        """Time the user spent that no session activity recorded (a call, a meeting, work away
+        from the coding assistant), as ISO times with a timezone. A proposal: the user keeps or
+        drops it on the Time page; it counts only once kept. Session work is recorded
+        automatically: don't log that here."""
+
+        def fn(db):
+            try:
+                s, e = datetime.fromisoformat(start), datetime.fromisoformat(end)
+            except ValueError:
+                return {"error": "start and end must be ISO times, e.g. 2026-01-15T09:30:00+00:00"}
+            t = timetrack.propose(db, project, s, e, tracker_id or None, note or None)
+            db.flush()
+            return {"proposed": True, "id": t.id, "note": "Waiting for the user to keep it."}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def correct_time(
+        ctx: Context, project: str, start: str, end: str, tracker_id: str = "", note: str = ""
+    ) -> str:
+        """The user's correction of computed time (ISO times with a timezone): replaces whatever
+        was computed in that stretch, like the Correct button. Only when they ask for it."""
+
+        def fn(db):
+            t = timetrack.add_entry(
+                db,
+                project,
+                datetime.fromisoformat(start),
+                datetime.fromisoformat(end),
+                tracker_id or None,
+                note or None,
+            )
+            db.flush()
+            return {"corrected": True, "id": t.id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def exclude_time(ctx: Context, client: str, start: str, end: str, reason: str) -> str:
+        """Mark a stretch (ISO times with a timezone) as not billable, with the reason: it counts
+        as nothing and is never entered into Toggl. Only when the user asks for it."""
+
+        def fn(db):
+            t = timetrack.exclude(
+                db,
+                service.client_name(db, client),
+                datetime.fromisoformat(start),
+                datetime.fromisoformat(end),
+                reason,
+            )
+            db.flush()
+            return {"excluded": True, "id": t.id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def remove_time(ctx: Context, id: int) -> str:
+        """Remove a hand-entered time row by its id from time_day: a correction, a not-billable
+        stretch, or a proposal to drop. Only when the user asks. Computed time can't be removed:
+        correct it or exclude it instead."""
+
+        def fn(db):
+            timetrack.remove(db, id, source=SOURCE)
+            return {"removed": True, "id": id}
+
+        return run(ctx, fn)
+
+    return server
+
+
+# ---- HTTP -------------------------------------------------------------------------------------
+
+
+class BearerGate:
+    """Refuse any HTTP request without a valid token before MCP sees it."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        if scope.get("path") == "/healthz":
+            return await respond(send, 200, b"ok", b"text/plain")
+        header = dict(scope.get("headers") or []).get(b"authorization", b"").decode()
+        if not tokens.valid(tokens.bearer(header)):
+            return await respond(
+                send,
+                401,
+                b'{"error":"bearer token required"}',
+                b"application/json",
+                [(b"www-authenticate", b'Bearer realm="ledger"')],
+            )
+        return await self.app(scope, receive, send)
+
+
+async def respond(send, status: int, body: bytes, content_type: bytes, extra=()):
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", content_type),
+                (b"content-length", str(len(body)).encode()),
+                *extra,
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+def starlette_app(server: MCPServer):
+    """The MCP app, serving at /mcp, without the token gate."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    return server.streamable_http_app(
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+
+
+def http_app(server: MCPServer | None = None):
+    """MCP alone: everything behind the bearer token."""
+    return BearerGate(starlette_app(server or build()))

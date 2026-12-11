@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{# Saved standup notes. Read-only: a session saving again that day replaces the day's notes. #}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}<h1>Standups</h1><p class="sub">Saved once you approve them, or at the cutoff on a standup day. Newest first.</p></div>
+{% endblock %}
+{% block body %}
+{% for n in notes %}
+<section class="card" id="{{ n.day }}">
+  <h2>{{ n.day.strftime("%A, %B %-d, %Y") }}</h2>
+  {% include "_notes.html" %}
+</section>
+{% else %}
+<section class="card"><p class="why">No standup notes saved for {{ client or "this client" }} yet. Ask a session for today's standup notes; it saves them once you approve.</p></section>
+{% endfor %}
+{% endblock %}

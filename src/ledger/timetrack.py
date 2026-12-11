@@ -1,0 +1,655 @@
+"""Time per ticket from coding-session activity.
+
+A hook sends every prompt and every finished reply; the server stamps the time and matches the
+session's folder to a project by `projects.dirs`. Time is worked out by fixed rules
+(`rules.time_blocks`), and anything entered or corrected by hand wins over it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import ActivityEvent, Meta, Project, TimeEntry, TogglDay
+from .rules import (
+    Block,
+    branch_label,
+    possible_time,
+    subtract,
+    ticket_in_branch,
+    tidy,
+    time_blocks,
+    to_quarters,
+)
+from .service import WriteRefused, check_cap, check_text, find, log, projects
+from .service import tracker_id as _tracker_id
+from .sources.claude_code import EVENTS
+
+NO_CLIENT = "No client"
+BATCH_MAX = 2000
+
+
+def _tz() -> ZoneInfo:
+    return ZoneInfo(settings().timezone)
+
+
+def _project_for(db: Session, folder: str) -> Project | None:
+    folder = folder.strip().lower()
+    for p in projects(db):
+        if folder in {d.lower() for d in p.dirs or []}:
+            return p
+    return None
+
+
+def _mine(db: Session, client: str | None) -> list[Project]:
+    return [p for p in projects(db) if (p.client or NO_CLIENT) == (client or NO_CLIENT)]
+
+
+def record(
+    db: Session,
+    *,
+    dir: str,
+    branch: str,
+    session_id: str,
+    event: str,
+    at: datetime | None = None,
+    source: str = "live",
+    capped: bool = True,
+) -> ActivityEvent | None:
+    kind = EVENTS.get((event or "").strip())
+    if not kind:
+        raise WriteRefused("event must be prompt or stop.")
+    folder = (dir or "").strip()[:200]
+    sid = (session_id or "").strip()[:100]
+    if not folder or not sid:
+        raise WriteRefused("dir and session_id are required.")
+    now = datetime.now(UTC)
+    if capped:
+        recent = db.scalar(
+            select(func.count(ActivityEvent.id)).where(
+                ActivityEvent.at >= now - timedelta(hours=1), ActivityEvent.source == "live"
+            )
+        )
+        if recent >= settings().events_per_hour:
+            raise WriteRefused("Too many activity events this hour.")
+    when = at or now
+    if db.scalar(
+        select(ActivityEvent.id).where(
+            ActivityEvent.session_id == sid, ActivityEvent.event == kind, ActivityEvent.at == when
+        )
+    ):
+        return None  # already recorded
+    p = _project_for(db, folder)
+    e = ActivityEvent(
+        at=when,
+        event=kind,
+        session_id=sid,
+        dir=folder,
+        project_id=p.id if p else None,
+        tracker_id=ticket_in_branch(branch),
+        branch_label=branch_label(branch),
+        source=source,
+    )
+    db.add(e)
+    return e
+
+
+def record_batch(db: Session, events: list[dict]) -> dict:
+    """Events read from session transcripts by the importer: their own times, at most
+    `backfill_days` back and not in the future. Already-recorded ones are skipped, so running it
+    twice changes nothing."""
+    if len(events) > BATCH_MAX:
+        raise WriteRefused(f"At most {BATCH_MAX} events per batch.")
+    now = datetime.now(UTC)
+    days = settings().backfill_days
+    added = skipped = 0
+    for ev in events:
+        try:
+            at = datetime.fromisoformat(str(ev.get("at", "")).replace("Z", "+00:00"))
+        except ValueError:
+            skipped += 1
+            continue
+        if at.tzinfo is None or at > now + timedelta(minutes=5) or at < now - timedelta(days=days):
+            skipped += 1
+            continue
+        try:
+            e = record(
+                db,
+                dir=str(ev.get("dir") or ""),
+                branch=str(ev.get("branch") or ""),
+                session_id=str(ev.get("session_id") or ""),
+                event=str(ev.get("event") or ""),
+                at=at,
+                source="import",
+                capped=False,
+            )
+        except WriteRefused:
+            e = None
+        if e is None:
+            skipped += 1
+        else:
+            added += 1
+            db.flush()
+    return {"added": added, "skipped": skipped}
+
+
+def day_bounds(d: date) -> tuple[datetime, datetime]:
+    start = datetime.combine(d, datetime.min.time(), tzinfo=_tz())
+    return start, start + timedelta(days=1)
+
+
+def day(db: Session, client: str | None, d: date) -> dict:
+    """One day's time for a client: computed blocks (minus hand-entered time), entries, totals,
+    and folders that matched no project."""
+    s = settings()
+    start, end = day_bounds(d)
+    mine = _mine(db, client)
+    ids = {p.id for p in mine}
+    names = {p.id: p.name for p in mine}
+    events = list(
+        db.scalars(
+            select(ActivityEvent).where(
+                ActivityEvent.at >= start - timedelta(hours=1), ActivityEvent.at < end
+            )
+        )
+    )
+    unassigned: dict[str, int] = {}
+    for e in events:
+        if e.project_id is None and e.at >= start:
+            unassigned[e.dir] = unassigned.get(e.dir, 0) + 1
+    raw = time_blocks(
+        [(e.at, e.event, (e.project_id, e.tracker_id)) for e in events if e.project_id in ids],
+        start,
+        end,
+        idle=timedelta(minutes=s.idle_minutes),
+    )
+    all_entries = list(
+        db.scalars(
+            select(TimeEntry)
+            .where(
+                TimeEntry.project_id.in_(ids or [0]), TimeEntry.start < end, TimeEntry.end > start
+            )
+            .order_by(TimeEntry.start)
+        )
+    )
+    entries = [t for t in all_entries if not t.proposed and not t.excluded]
+    excluded = [t for t in all_entries if t.excluded]
+    proposals = [t for t in all_entries if t.proposed]
+    # Hand-entered stretches that overlap: the most recent replaces the earlier ones, so each
+    # minute counts once.
+    pieces = []  # (entry, start, end)
+    for t in entries:
+        later = [
+            (o.start, o.end)
+            for o in entries + excluded
+            if o is not t and (o.created_at, o.id) > (t.created_at, t.id)
+        ]
+        for b in subtract([Block(None, max(t.start, start), min(t.end, end))], later):
+            pieces.append((t, b.start, b.end))
+    computed = tidy(subtract(raw, [(t.start, t.end) for t in entries + excluded]))
+    rows = [
+        {
+            "kind": "computed",
+            "project": names[b.key[0]],
+            "project_id": b.key[0],
+            "tracker_id": b.key[1],
+            "note": None,
+            "start": b.start,
+            "end": b.end,
+            "minutes": b.minutes,
+        }
+        for b in computed
+    ] + [
+        {
+            "kind": "entry",
+            "id": t.id,
+            "project": t.project.name,
+            "project_id": t.project_id,
+            "tracker_id": t.tracker_id,
+            "note": t.note,
+            "start": a,
+            "end": b,
+            "minutes": (b - a).total_seconds() / 60,
+        }
+        for t, a, b in pieces
+    ]
+    exact = sum(r["minutes"] for r in rows)
+    # What's shown, totalled and entered into Toggl is in whole steps (quarter hours).
+    rows = to_quarters(
+        rows,
+        s.round_minutes,
+        until=end,
+        join_gap=s.join_gap_minutes,
+        drop_under_half=s.drop_under_half,
+    )
+    rows.sort(key=lambda r: r["start"])
+    mine_events = [e for e in events if e.project_id in ids]
+    for r in rows:  # time without a ticket: say which branch it came from, when that's safe to say
+        if r["kind"] == "computed" and not r["tracker_id"]:
+            labels = [
+                e.branch_label
+                for e in mine_events
+                if e.project_id == r["project_id"]
+                and not e.tracker_id
+                and e.branch_label
+                and r["start"] - timedelta(minutes=s.round_minutes) <= e.at <= r["end"]
+            ]
+            r["branch"] = max(set(labels), key=labels.count) if labels else None
+    possible = _possible(db, d, mine_events, rows, all_entries, names, start, end, raw)
+    totals: dict[tuple, float] = {}
+    untracked: dict[str, list[str]] = {}  # project -> notes of time without a ticket
+    for r in rows:
+        k = (r["project"], r["tracker_id"])
+        totals[k] = totals.get(k, 0) + r["minutes"]
+        if not r["tracker_id"]:
+            # What the time without a ticket was: its note, or the branch it was on.
+            label = r.get("note") or (
+                f"on {r['branch']}"
+                if r.get("branch") and r["branch"] != "another branch"
+                else "on a branch without a ticket"
+            )
+            if label not in untracked.get(r["project"], []):
+                untracked.setdefault(r["project"], []).append(label)
+    return {
+        "day": d,
+        "client": client,
+        "rows": rows,
+        "totals": sorted(totals.items(), key=lambda kv: -kv[1]),
+        "untracked": {p: ", ".join(n) for p, n in untracked.items()},
+        "minutes": sum(r["minutes"] for r in rows),
+        "exact_minutes": exact,
+        "unassigned": unassigned,
+        "proposals": proposals,
+        "possible": possible,
+        "excluded": excluded,
+        "imported": sum(1 for e in events if e.source == "import" and e.project_id in ids),
+        "toggl": toggl_status(db, client, d, rows) if s.toggl else None,
+        "projects": sorted(mine, key=lambda p: (p.priority, p.name)),
+    }
+
+
+def _dismissed_key(d: date) -> str:
+    return f"dismissed:{d.isoformat()}"
+
+
+def _dismissed(db: Session, d: date) -> list[str]:
+    row = db.get(Meta, _dismissed_key(d))
+    return json.loads(row.value) if row else []
+
+
+def _possible(db, d, events, rows, entries, names, start, end, raw=()) -> list[dict]:
+    """Possible time for the day (see rules.possible_time), minus what was dropped before.
+    Counted time is both the billed rows and the time actually worked (`raw`), so the edge of a
+    worked stretch that rounding moved isn't mistaken for uncounted work."""
+    s = settings()
+    if not s.possible_gap_minutes:
+        return []
+    billed = [(r["start"], r["end"]) for r in rows]
+    # Worked stretches that ended up billed (rounding may have moved their edges); ones dropped
+    # for being too short are exactly what possible time is about, so they don't count.
+    worked = [(b.start, b.end) for b in raw if any(b.start < e and a < b.end for a, e in billed)]
+    counted = billed + worked + [(t.start, t.end) for t in entries]
+    found = possible_time(
+        [(e.at, e.event, (e.project_id, e.tracker_id)) for e in events],
+        counted,
+        start,
+        end,
+        max_gap=timedelta(minutes=s.possible_gap_minutes),
+        step=s.round_minutes,
+    )
+    gone = set(_dismissed(db, d))
+    out = []
+    for p in found:
+        pid, tid = p["key"]
+        key = f"{int(p['start'].timestamp())}-{int(p['end'].timestamp())}-{pid}"
+        if key in gone:
+            continue
+        out.append(
+            {
+                "id": key,
+                "project": names[pid],
+                "project_id": pid,
+                "tracker_id": tid,
+                "start": p["start"],
+                "end": p["end"],
+                "minutes": (p["end"] - p["start"]).total_seconds() / 60,
+                "prompts": p["prompts"],
+            }
+        )
+    return out
+
+
+def settle_possible(
+    db: Session, client: str | None, d: date, key: str, keep: bool, tracker_id: str | None = None
+) -> str:
+    """Keep possible time (as time entered by hand, with its ticket or another) or drop it (it
+    won't be suggested again). Returns what was done."""
+    found = {p["id"]: p for p in day(db, client, d)["possible"]}
+    p = found.get(key)
+    if p is None:
+        raise WriteRefused("That possible time isn't there any more: reload the day.")
+    if keep:
+        add_entry(db, p["project"], p["start"], p["end"], tracker_id or p["tracker_id"], None)
+        return "kept"
+    row = db.get(Meta, _dismissed_key(d))
+    gone = [*_dismissed(db, d), key]
+    if row is None:
+        db.add(Meta(key=_dismissed_key(d), value=json.dumps(gone)))
+    else:
+        row.value = json.dumps(gone)
+    return "dropped"
+
+
+def to_settle(view: dict) -> dict:
+    """What has to be settled before a day is entered into a time tracker. (Folders that match
+    no project aren't any one client's, so they're listed but don't block.)"""
+    untagged = [r for r in view["rows"] if not r["tracker_id"] and not r.get("note")]
+    return {
+        "possible": len(view["possible"]),
+        "without_ticket": len(untagged),
+        "proposals": len(view["proposals"]),
+    }
+
+
+def add_entry(
+    db: Session,
+    project: str,
+    start: datetime,
+    end: datetime,
+    tracker_id: str | None = None,
+    note: str | None = None,
+) -> TimeEntry:
+    if end <= start:
+        raise WriteRefused("The end must be after the start.")
+    if end - start > timedelta(hours=12):
+        raise WriteRefused("One entry can be at most 12 hours.")
+    tid = _tracker_id(tracker_id, required=False)
+    if note:
+        check_text("note", note, limit=140)
+    p = find(db, project)
+    t = TimeEntry(
+        project=p, tracker_id=tid, note=(note or "").strip() or None, start=start, end=end
+    )
+    db.add(t)
+    return t
+
+
+def propose(
+    db: Session,
+    project: str,
+    start: datetime,
+    end: datetime,
+    tracker_id: str | None = None,
+    note: str | None = None,
+) -> TimeEntry:
+    """A session's `record_time`: time it knows of but couldn't record. A proposal, shown on the
+    day page to keep or drop; it counts only once kept."""
+    if start.tzinfo is None or end.tzinfo is None:
+        raise WriteRefused("start and end need a timezone, e.g. 2026-01-15T09:30:00+00:00.")
+    if end > datetime.now(UTC) + timedelta(minutes=5):
+        raise WriteRefused("Time can't be in the future.")
+    t = add_entry(db, project, start, end, tracker_id, note)
+    t.proposed = True
+    return t
+
+
+def exclude(db: Session, client: str, start: datetime, end: datetime, reason: str) -> TimeEntry:
+    """Time that isn't billable: it wins over computed time like any entry, but counts as nothing
+    and is never entered into Toggl."""
+    if end <= start:
+        raise WriteRefused("The end must be after the start.")
+    reason = " ".join((reason or "").split())
+    if not reason:
+        raise WriteRefused("Say why it isn't billable.")
+    check_text("reason", reason, limit=140)
+    mine = _mine(db, client)
+    if not mine:
+        raise LookupError(f"No projects for client {client!r}.")
+    t = TimeEntry(project=mine[0], note=reason, start=start, end=end, excluded=True)
+    db.add(t)
+    return t
+
+
+def remove(db: Session, entry_id: int, *, source: str) -> None:
+    """Remove a hand entry: a correction, a not-billable stretch, or a proposal (dropped).
+    Computed time can't be removed, only corrected or excluded."""
+    t = db.get(TimeEntry, int(entry_id))
+    if t is None:
+        raise WriteRefused(f"No time entry #{entry_id}.")
+    check_cap(db)
+    log(db, source, "remove time", t.project.name, f"#{t.id} {t.start:%Y-%m-%d %H:%M}")
+    db.delete(t)
+
+
+def keep(db: Session, entry_id: int, keep_it: bool) -> None:
+    t = db.get(TimeEntry, entry_id)
+    if t is None or not t.proposed:
+        raise WriteRefused("That isn't a proposal waiting for you.")
+    if keep_it:
+        t.proposed = False
+    else:
+        db.delete(t)
+
+
+def assign(db: Session, folder: str, project: str) -> int:
+    """A folder that matched nothing belongs to `project`: remembered on the project, and its
+    time, past and future, moves with it."""
+    p = find(db, project)
+    dirs = list(p.dirs or [])
+    if folder.lower() not in {d.lower() for d in dirs}:
+        p.dirs = [*dirs, folder]
+    moved = 0
+    for e in db.scalars(
+        select(ActivityEvent).where(
+            ActivityEvent.project_id.is_(None), func.lower(ActivityEvent.dir) == folder.lower()
+        )
+    ):
+        e.project_id = p.id
+        moved += 1
+    return moved
+
+
+# ---- Toggl ----------------------------------------------------------------------------------
+
+
+def rows_hash(rows: list[dict]) -> str:
+    text = "|".join(
+        f"{r['start'].isoformat()},{r['end'].isoformat()},{r['project']},{r['tracker_id']},"
+        f"{r['note']}"
+        for r in rows
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def toggl_status(db: Session, client: str | None, d: date, rows: list[dict]) -> dict | None:
+    t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
+    if t is None:
+        return None
+    return {
+        "entered_at": t.entered_at,
+        "by": t.entered_by,
+        "changed": t.rows_hash != rows_hash(rows),
+    }
+
+
+def mark_entered(
+    db: Session, client: str, d: date, *, source: str, settled: bool = False
+) -> TogglDay:
+    """A session entered this day into Toggl: remembered with the day's time as entered. A day
+    with anything left to settle (possible time, time without a ticket, unmatched folders,
+    proposals) is refused unless the user said to enter it as it is (`settled`)."""
+    if not settings().toggl:
+        raise WriteRefused("The Toggl flow is switched off on this instance.")
+    view = day(db, client, d)
+    if not view["rows"]:
+        raise WriteRefused("There's no time on that day to have entered.")
+    open_ = {k: v for k, v in to_settle(view).items() if v}
+    if open_ and not settled:
+        listed = ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in open_.items())
+        raise WriteRefused(
+            f"{d} still has {listed}. Go through them with the user first (keep or drop "
+            "possible time, give untagged time a ticket), or pass settled=true if they said to "
+            "enter the day as it is."
+        )
+    check_cap(db)
+    t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
+    if t is None:
+        t = TogglDay(client=client or "", day=d)
+        db.add(t)
+    t.minutes, t.rows_hash = view["minutes"], rows_hash(view["rows"])
+    t.entered_by, t.entered_at = source, datetime.now(UTC)
+    log(db, source, "toggl", None, f"{client} {d}")
+    return t
+
+
+def for_session(view: dict) -> dict:
+    """A day as a session needs it to enter into a time tracker: one row per entry, local times."""
+    tz = _tz()
+    return {
+        "client": view["client"],
+        "date": view["day"].isoformat(),
+        "total": f"{int(view['minutes'] // 60)}h {int(view['minutes'] % 60):02d}m",
+        "already_entered": view["toggl"],
+        "rows": [
+            {
+                "start": r["start"].astimezone(tz).strftime("%H:%M"),
+                "end": r["end"].astimezone(tz).strftime("%H:%M"),
+                "minutes": round(r["minutes"]),
+                "project": r["project"],
+                "ticket": r["tracker_id"],
+                "note": r["note"],
+                # Hand-entered rows can be removed with remove_time(id); computed ones can't.
+                "id": r.get("id"),
+            }
+            for r in view["rows"]
+        ],
+        "proposals": [
+            {
+                "id": p.id,
+                "start": p.start.astimezone(tz).strftime("%H:%M"),
+                "end": p.end.astimezone(tz).strftime("%H:%M"),
+                "ticket": p.tracker_id,
+                "note": p.note,
+            }
+            for p in view["proposals"]
+        ],
+        "not_billable": [
+            {
+                "id": x.id,
+                "start": x.start.astimezone(tz).strftime("%H:%M"),
+                "end": x.end.astimezone(tz).strftime("%H:%M"),
+                "reason": x.note,
+            }
+            for x in view["excluded"]
+        ],
+        "proposals_waiting": len(view["proposals"]),
+        "unassigned_folders": list(view["unassigned"]),
+        # Settle these with the user before entering the day (mark_entered refuses otherwise).
+        "possible": [
+            {
+                "id": p["id"],
+                "start": p["start"].astimezone(tz).strftime("%H:%M"),
+                "end": p["end"].astimezone(tz).strftime("%H:%M"),
+                "minutes": round(p["minutes"]),
+                "project": p["project"],
+                "ticket": p["tracker_id"],
+                "prompts": p["prompts"],
+            }
+            for p in view["possible"]
+        ],
+        "without_ticket": [
+            {
+                "start": r["start"].astimezone(tz).strftime("%H:%M"),
+                "end": r["end"].astimezone(tz).strftime("%H:%M"),
+                "minutes": round(r["minutes"]),
+                "project": r["project"],
+                "branch": r.get("branch"),
+            }
+            for r in view["rows"]
+            if not r["tracker_id"] and not r.get("note")
+        ],
+        "to_settle": to_settle(view),
+        # Not blocking: long stretches of the working day with nothing recorded, to ask about.
+        "gaps": [
+            {"start": a.astimezone(tz).strftime("%H:%M"), "end": b.astimezone(tz).strftime("%H:%M")}
+            for a, b in _gaps(view)
+        ],
+    }
+
+
+def _gaps(view: dict) -> list[tuple[datetime, datetime]]:
+    """Gaps longer than possible_gap_minutes between the first and last time of the day that
+    no row, possible time or proposal covers."""
+    limit = timedelta(minutes=settings().possible_gap_minutes or 60)
+    spans = sorted(
+        [(r["start"], r["end"]) for r in view["rows"]]
+        + [(p["start"], p["end"]) for p in view["possible"]]
+        + [(t.start, t.end) for t in view["proposals"]]
+    )
+    out, edge = [], None
+    for a, b in spans:
+        if edge is not None and a - edge > limit:
+            out.append((edge, a))
+        edge = b if edge is None else max(edge, b)
+    return out
+
+
+def waiting(db: Session, client: str | None, any_day: date) -> int:
+    """Proposals waiting in the week of `any_day`: a count, without working out the week."""
+    monday = any_day - timedelta(days=any_day.weekday())
+    start, _ = day_bounds(monday)
+    ids = [p.id for p in _mine(db, client)]
+    return db.scalar(
+        select(func.count(TimeEntry.id)).where(
+            TimeEntry.project_id.in_(ids or [0]),
+            TimeEntry.proposed.is_(True),
+            TimeEntry.start >= start,
+            TimeEntry.start < start + timedelta(days=7),
+        )
+    )
+
+
+def last_activity(db: Session, project_id: int):
+    """When the project last had session activity or hand-entered time, or None."""
+    events = db.scalar(
+        select(func.max(ActivityEvent.at)).where(ActivityEvent.project_id == project_id)
+    )
+    entries = db.scalar(select(func.max(TimeEntry.end)).where(TimeEntry.project_id == project_id))
+    known = [x for x in (events, entries) if x is not None]
+    return max(known) if known else None
+
+
+def week(db: Session, client: str | None, any_day: date) -> dict:
+    """Monday to Sunday: each day's total, whether it's in Toggl, and totals per ticket."""
+    monday = any_day - timedelta(days=any_day.weekday())
+    days, totals = [], {}
+    untracked: dict[str, list[str]] = {}
+    for i in range(7):
+        v = day(db, client, monday + timedelta(days=i))
+        days.append(
+            {
+                "day": v["day"],
+                "minutes": v["minutes"],
+                "toggl": v["toggl"],
+                "proposals": len(v["proposals"]),
+            }
+        )
+        for k, mins in v["totals"]:
+            totals[k] = totals.get(k, 0) + mins
+        for p, notes in v["untracked"].items():
+            for n in notes.split(", "):
+                if n not in untracked.setdefault(p, []):
+                    untracked[p].append(n)
+    return {
+        "monday": monday,
+        "days": days,
+        "minutes": sum(d["minutes"] for d in days),
+        "totals": sorted(totals.items(), key=lambda kv: -kv[1]),
+        "untracked": {p: ", ".join(n) for p, n in untracked.items()},
+    }

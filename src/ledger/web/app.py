@@ -1,0 +1,972 @@
+"""The board: today, projects, standups, time and settings, per client.
+
+Pages need a signed-in user (`auth_mode` local or oidc; see web/auth.py). Forms change only the
+owner's own records and must come from the board's pages (`auth.actor`). The activity endpoints
+take an API token.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select
+
+from .. import __version__, config, connect, service, sso, timetrack, tokens, work
+from ..config import settings
+from ..db import session
+from ..models import ActivityEvent, Handoff, TimeEntry
+from ..rules import short_title
+from ..sources import claude_code, codex
+from . import auth
+
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+def _tz() -> ZoneInfo:
+    return ZoneInfo(settings().timezone)
+
+
+def _when(dt, with_date: bool = True) -> str:
+    """A time as it's read: local, 12-hour ("Jan 15, 10:42am")."""
+    if dt is None:
+        return ""
+    local = dt.astimezone(_tz())
+    t = local.strftime("%-I:%M%p").lower()
+    return f"{local.strftime('%b %-d')}, {t}" if with_date else t
+
+
+def _clock(when) -> str:
+    return when.astimezone(_tz()).strftime("%-I:%M%p").lower()
+
+
+def _hhmm(when) -> str:
+    return when.astimezone(_tz()).strftime("%H:%M")
+
+
+def _ago(when, now=None) -> str:
+    """How long ago, in a few words: "3m", "2h", "4d"."""
+    if not when:
+        return ""
+    secs = ((now or datetime.now(UTC)) - when).total_seconds()
+    if secs < 3600:
+        return f"{max(1, int(secs // 60))}m"
+    if secs < 86400:
+        return f"{int(secs // 3600)}h"
+    return f"{int(secs // 86400)}d"
+
+
+templates.env.filters["when"] = _when
+templates.env.filters["clock"] = _clock
+templates.env.filters["hhmm"] = _hhmm
+templates.env.filters["ago"] = _ago
+templates.env.filters["short_title"] = lambda t: short_title(t, settings().title_words)
+templates.env.globals["settings"] = settings
+
+app = FastAPI(title="ledger", docs_url=None, redoc_url=None, openapi_url=None)
+app.middleware("http")(auth.middleware)
+app.get("/login", response_class=HTMLResponse)(auth.login_page)
+app.post("/login")(auth.login_submit)
+app.post("/logout")(auth.logout)
+app.get("/setup", response_class=HTMLResponse)(auth.setup_page)
+app.post("/setup")(auth.setup_submit)
+app.get("/auth/login")(auth.oidc_login)
+app.get("/auth/callback")(auth.oidc_callback)
+app.get("/auth/logout")(auth.logout)
+app.get("/auth/signed-out", response_class=HTMLResponse)(auth.signed_out)
+
+
+@app.get("/healthz", response_class=PlainTextResponse)
+def healthz():
+    """Up and able to read its database; 503 otherwise, so probes and compose notice."""
+    from sqlalchemy import text
+
+    try:
+        with session() as db:
+            db.execute(text("SELECT 1"))
+    except Exception:
+        return PlainTextResponse("database unavailable", status_code=503)
+    return "ok"
+
+
+#: Pages that keep themselves current (reload every minute while in view, never mid-typing).
+#: Settings doesn't: a token is shown there once.
+REFRESHING = {"home", "projects", "project", "standups", "time"}
+
+
+def _page(request: Request, template: str, **ctx):
+    if request.method == "GET":  # a reload must never resend a form
+        ctx.setdefault("refresh", ctx.get("page") in REFRESHING)
+    else:
+        ctx["refresh"] = False
+    ctx.setdefault("needs_you", _needs_you())
+    return templates.TemplateResponse(request, template, ctx)
+
+
+def _needs_you() -> int:
+    """What the rail counts beside Today: decisions to post, proposed time to keep or drop, and
+    folders with recent activity that match no project. Never fails a page."""
+    try:
+        from sqlalchemy import func, select
+
+        from ..models import ActivityEvent, Decision, TimeEntry
+
+        since = datetime.now(UTC) - timedelta(days=7)
+        with session() as db:
+            decisions = db.scalar(
+                select(func.count()).select_from(Decision).where(Decision.posted_at.is_(None))
+            )
+            proposals = db.scalar(
+                select(func.count()).select_from(TimeEntry).where(TimeEntry.proposed.is_(True))
+            )
+            folders = db.scalar(
+                select(func.count(func.distinct(ActivityEvent.dir))).where(
+                    ActivityEvent.project_id.is_(None), ActivityEvent.at >= since
+                )
+            )
+        return int(decisions or 0) + int(proposals or 0) + int(folders or 0)
+    except Exception:
+        return 0
+
+
+async def _form(request: Request) -> dict:
+    from urllib.parse import parse_qs
+
+    raw = parse_qs((await request.body()).decode(), keep_blank_values=True)
+    return {k: v[0] for k, v in raw.items()}
+
+
+def _client_names(db) -> list[str]:
+    return sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
+
+
+def _pick_client(request: Request, db) -> tuple[str | None, list[str]]:
+    names = _client_names(db)
+    wanted = (request.query_params.get("client") or "").strip().lower()
+    chosen = next((n for n in names if n.lower() == wanted), names[0] if names else None)
+    return chosen, names
+
+
+def _day(value: str | None) -> date:
+    if value:
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            raise HTTPException(404, "Not a date") from None
+    return datetime.now(_tz()).date()
+
+
+def _back(path: str, client: str, note: str) -> RedirectResponse:
+    return RedirectResponse(f"{path}?client={quote(client or '')}&note={quote(note)}", 303)
+
+
+# ---- today ------------------------------------------------------------------------------
+
+
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request, day: str | None = None):
+    """What you're on now, today so far, what's next, and the standup. Refreshes itself.
+    `?day=YYYY-MM-DD` shows an earlier day: what moved, its time, and its saved standup."""
+    tz = _tz()
+    now = datetime.now(UTC)
+    today = now.astimezone(tz).date()
+    if day:
+        d = _day(day)
+        if d < today:
+            return _past_day(request, d, today, now, tz)
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        c = None
+        projs = [p for p in service.projects(db) if (p.client or timetrack.NO_CLIENT) == chosen]
+        if projs:
+            ids = [p.id for p in projs]
+            pname = {p.id: p.name for p in projs}
+            title = work.titles(db, ids)
+            v = timetrack.day(db, chosen, today)
+            spent = dict(v["totals"])
+            tix = [t for t in work.tickets(db, ids) if t["state"] != "done"]
+            last = db.scalars(
+                select(ActivityEvent)
+                .where(ActivityEvent.project_id.in_(ids))
+                .order_by(ActivityEvent.at.desc())
+                .limit(1)
+            ).first()
+            current = None
+            if last:
+                tid = last.tracker_id
+                current = {
+                    "tracker_id": tid,
+                    "title": title.get((last.project_id, tid)) if tid else None,
+                    "project": pname[last.project_id],
+                    "at": last.at,
+                    "active": now - last.at <= timedelta(minutes=settings().idle_minutes),
+                    "today": spent.get((pname[last.project_id], tid), 0),
+                }
+            timeline = [
+                {
+                    **r,
+                    "title": title.get((r["project_id"], r["tracker_id"]))
+                    if r["tracker_id"]
+                    else None,
+                }
+                for r in v["rows"]
+            ]
+            questions = work.open_questions(db, ids)
+            asks: dict[str, list] = {}
+            for q in questions:
+                if q["tracker_id"]:
+                    asks.setdefault(q["tracker_id"], []).append(q)
+            now_tid = current["tracker_id"] if current else None
+            order = [
+                ("in review", "Follow up on the review"),
+                ("blocked", "Chase what's blocking it"),
+                ("in progress", "Carry on"),
+                ("started", "Carry on"),
+                ("todo", "Up next"),
+            ]
+            focus = []
+            lines = work.latest_lines(db, ids)
+            pid = {name: i for i, name in pname.items()}
+            for st, what in order:
+                for t in tix:
+                    if t["state"] == st and t["tracker_id"] != now_tid:
+                        line = lines.get((pid.get(t["project"]), t["tracker_id"]), {})
+                        focus.append(
+                            {
+                                **t,
+                                "what": line.get("next") or what,
+                                "asks": asks.get(t["tracker_id"], []),
+                            }
+                        )
+            todays = work.todays_notes(db, chosen) if chosen != timetrack.NO_CLIENT else None
+            before = work.is_standup_day(today) and now < work.cutoff(today)
+            focus_ids = {t["tracker_id"] for t in focus}
+            c = {
+                "name": chosen,
+                "now": current,
+                "timeline": timeline,
+                "today_minutes": v["minutes"],
+                "focus": focus,
+                "todays": todays,
+                "notes": todays.get("notes") if todays else None,
+                "standup_open": before,
+                "decisions": work.unposted(db, ids),
+                "questions": questions,
+                "loose_questions": [
+                    q for q in questions if not q["tracker_id"] or q["tracker_id"] not in focus_ids
+                ],
+                "waiting_time": timetrack.waiting(db, chosen, today),
+                "unassigned": v["unassigned"],
+            }
+        return _page(
+            request,
+            "home.html",
+            page="home",
+            c=c,
+            today=today,
+            now=now,
+            client=chosen,
+            client_names=names,
+            refresh=True,
+            tz=tz,
+            past=None,
+            real_today=today,
+            prev_day=today - timedelta(days=1),
+            next_day=None,
+        )
+
+
+def _past_day(request: Request, d: date, today: date, now: datetime, tz):
+    """An earlier day on the Today page: what moved, the time, and the standup saved for it."""
+    from ..models import StandupNote
+
+    start, end = timetrack.day_bounds(d)
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        projs = [p for p in service.projects(db) if (p.client or timetrack.NO_CLIENT) == chosen]
+        ids = [p.id for p in projs]
+        title = work.titles(db, ids)
+        v = timetrack.day(db, chosen, d)
+        moved = [
+            {
+                "tracker_id": h.tracker_id,
+                "title": title.get((h.project_id, h.tracker_id)),
+                "state": h.state,
+                "project": h.project.name,
+                "at": h.created_at,
+            }
+            for h in db.scalars(
+                select(Handoff)
+                .where(Handoff.project_id.in_(ids or [0]), Handoff.created_at >= start)
+                .where(Handoff.created_at < end)
+                .order_by(Handoff.created_at)
+            )
+        ]
+        notes = db.scalar(
+            select(StandupNote).where(StandupNote.client == chosen, StandupNote.day == d)
+        )
+        timeline = [
+            {
+                **r,
+                "title": title.get((r["project_id"], r["tracker_id"])) if r["tracker_id"] else None,
+            }
+            for r in v["rows"]
+        ]
+        return _page(
+            request,
+            "home.html",
+            page="home",
+            past={"moved": moved, "notes": notes, "timeline": timeline, "minutes": v["minutes"]},
+            c=None,
+            today=d,
+            real_today=today,
+            prev_day=d - timedelta(days=1),
+            next_day=d + timedelta(days=1),
+            now=now,
+            client=chosen,
+            client_names=names,
+            refresh=False,
+            tz=tz,
+        )
+
+
+# ---- projects ---------------------------------------------------------------------------
+
+
+@app.get("/projects", response_class=HTMLResponse)
+def projects_page(request: Request, note: str = ""):
+    """A client's projects in priority order: next step, open tickets by state, last touched."""
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        rows = []
+        for p in service.projects(db):
+            if (p.client or timetrack.NO_CLIENT) != chosen:
+                continue
+            tix = work.tickets(db, [p.id])
+            open_ = [t for t in tix if t["state"] != "done"]
+            rows.append(
+                {
+                    "p": p,
+                    "open": open_,
+                    "done": len(tix) - len(open_),
+                    # The latest of a handoff and any session activity on the project.
+                    "touched": max(
+                        [t["touched"] for t in tix]
+                        + [x for x in [timetrack.last_activity(db, p.id)] if x],
+                        default=None,
+                    ),
+                    "decisions": len(work.unposted(db, [p.id])),
+                }
+            )
+        rows.sort(key=lambda r: (r["p"].priority, r["p"].name))
+        return _page(
+            request,
+            "projects.html",
+            page="projects",
+            rows=rows,
+            client=chosen,
+            client_names=names,
+            clients=sorted({p.client for p in service.projects(db) if p.client}),
+            note=note,
+            now=datetime.now(UTC),
+        )
+
+
+@app.post("/projects")
+async def project_add(request: Request):
+    """Add a project: the board's form for `ledger add`, with the same checks."""
+    who = auth.actor(request)
+    f = await _form(request)
+    client = " ".join((f.get("client") or "").split()) or None
+    try:
+        priority = int(f.get("priority") or 3)
+    except ValueError:
+        priority = 0
+    with session() as db:
+        try:
+            p = service.add_project(
+                db,
+                " ".join((f.get("name") or "").split()),
+                client=client,
+                dirs=[d.strip() for d in (f.get("dirs") or "").split(",") if d.strip()],
+                priority=priority,
+                source=f"board:{who}"[:50],
+            )
+            note = f"Added {p.name}."
+        except service.WriteRefused as e:
+            db.rollback()
+            note = str(e)
+    return _back("/projects", client or timetrack.NO_CLIENT, note)
+
+
+@app.get("/projects/{name}", response_class=HTMLResponse)
+def project_page(request: Request, name: str, note: str = ""):
+    with session() as db:
+        try:
+            p = service.find(db, name)
+        except LookupError:
+            raise HTTPException(404, "No such project.") from None
+        return _page(
+            request,
+            "project.html",
+            page="projects",
+            p=p,
+            tickets=work.tickets(db, [p.id]),
+            client=p.client or timetrack.NO_CLIENT,
+            now=datetime.now(UTC),
+            decisions=work.unposted(db, [p.id]),
+            questions=work.open_questions(db, [p.id]),
+            answered=work.answered_questions(db, [p.id]),
+            note=note,
+            history=list(
+                db.scalars(
+                    select(Handoff)
+                    .where(Handoff.project_id == p.id)
+                    .order_by(Handoff.id.desc())
+                    .limit(30)
+                )
+            ),
+        )
+
+
+@app.post("/projects/{name}/settings")
+async def project_settings(request: Request, name: str):
+    """The owner's settings for a project: client, folders, priority, status, next step."""
+    who = auth.actor(request)
+    f = await _form(request)
+    try:
+        priority = int(f.get("priority") or 3)
+    except ValueError:
+        priority = 0
+    fields = {
+        "client": " ".join((f.get("client") or "").split()) or None,
+        "dirs": [d.strip() for d in (f.get("dirs") or "").split(",") if d.strip()] or None,
+        "priority": priority,
+        "next_step": " ".join((f.get("next_step") or "").split()) or None,
+    }
+    if f.get("status"):
+        fields["status"] = f["status"]
+    with session() as db:
+        try:
+            p = service.update_project(db, name, source=f"board:{who}"[:50], **fields)
+            note, target = "Saved.", p.name
+        except LookupError:
+            raise HTTPException(404, "No such project.") from None
+        except service.WriteRefused as e:
+            db.rollback()
+            note, target = str(e), name
+    return RedirectResponse(f"/projects/{quote(target)}?note={quote(note)}", 303)
+
+
+# ---- standups and questions ---------------------------------------------------------------
+
+
+@app.get("/standups", response_class=HTMLResponse)
+def standups_page(request: Request):
+    """Saved standup notes for one client, newest first. Read-only."""
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        return _page(
+            request,
+            "standups.html",
+            page="standups",
+            notes=work.standups(db).get(chosen, []),
+            client=chosen,
+            client_names=names,
+        )
+
+
+@app.post("/questions/{question_id}/done")
+async def question_done(request: Request, question_id: int):
+    """Tick off a standing question, with the answer in a line if given."""
+    who = auth.actor(request)
+    f = await _form(request)
+    with session() as db:
+        try:
+            work.answer_question(
+                db, question_id, answer=f.get("answer", ""), source=f"board:{who}"[:50]
+            )
+        except service.WriteRefused as e:
+            db.rollback()
+            return RedirectResponse(f"/?note={quote(str(e))}", 303)
+    back = f.get("back") or "/"
+    return RedirectResponse(
+        back if back.startswith("/") and not back.startswith("//") else "/", 303
+    )
+
+
+# ---- time -------------------------------------------------------------------------------
+
+
+@app.post("/api/activity")
+async def api_activity(request: Request):
+    """A session's prompt or finished reply, from its hook. Needs an API token."""
+    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
+        raise HTTPException(401, "bearer token required")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "JSON body required") from None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "JSON object required")
+    with session() as db:
+        try:
+            e = timetrack.record(
+                db,
+                dir=str(body.get("dir") or ""),
+                branch=str(body.get("branch") or ""),
+                session_id=str(body.get("session_id") or ""),
+                event=str(body.get("event") or ""),
+            )
+        except service.WriteRefused as ex:
+            raise HTTPException(400, str(ex)) from None
+        return {"recorded": e is not None, "matched": bool(e and e.project_id)}
+
+
+@app.post("/api/activity/batch")
+async def api_activity_batch(request: Request):
+    """Events the importer read from session transcripts, with their own times."""
+    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
+        raise HTTPException(401, "bearer token required")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "JSON body required") from None
+    events = body.get("events") if isinstance(body, dict) else None
+    if not isinstance(events, list):
+        raise HTTPException(400, "events: a list")
+    with session() as db:
+        try:
+            return timetrack.record_batch(db, [e for e in events if isinstance(e, dict)])
+        except service.WriteRefused as ex:
+            raise HTTPException(400, str(ex)) from None
+
+
+@app.get("/api/time/hook.sh")
+def time_hook():
+    """The Claude Code hook. Holds no token and no folder mapping."""
+    return PlainTextResponse(claude_code.hook_script(), media_type="text/x-shellscript")
+
+
+@app.get("/api/time/import.py")
+def time_import_script():
+    """The Claude Code history importer, installed beside the hook."""
+    return PlainTextResponse(claude_code.import_script(), media_type="text/x-python")
+
+
+@app.get("/api/time/codex-hook.sh")
+def time_codex_hook():
+    """The Codex hook. Holds no token and no folder mapping."""
+    return PlainTextResponse(codex.hook_script(), media_type="text/x-shellscript")
+
+
+@app.get("/api/time/codex-import.py")
+def time_codex_import_script():
+    """The Codex history importer, installed beside its hook."""
+    return PlainTextResponse(codex.import_script(), media_type="text/x-python")
+
+
+@app.get("/time", response_class=HTMLResponse)
+@app.get("/time/{day}", response_class=HTMLResponse)
+def time_page(request: Request, day: str | None = None, note: str = ""):
+    """One day's time for a client: blocks from activity, hand entries, totals, folders that
+    matched nothing."""
+    d = _day(day)
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        view = timetrack.day(db, chosen, d)
+        pids = [p.id for p in view["projects"]]
+        return _page(
+            request,
+            "time.html",
+            titles=work.titles(db, pids),
+            name_to_id={p.name: p.id for p in view["projects"]},
+            page="time",
+            v=view,
+            client=chosen,
+            client_names=names,
+            prev=d - timedelta(days=1),
+            next=d + timedelta(days=1),
+            note=note,
+            # The Ticket box's example: a ticket you've worked on, else a made-up one.
+            example_ticket=next((r["tracker_id"] for r in view["rows"] if r["tracker_id"]), None)
+            or _recent_ticket(db, pids)
+            or "ABC-42",
+        )
+
+
+def _recent_ticket(db, project_ids: list[int]) -> str | None:
+    if not project_ids:
+        return None
+    return db.scalar(
+        select(Handoff.tracker_id)
+        .where(Handoff.project_id.in_(project_ids), Handoff.tracker_id.is_not(None))
+        .order_by(Handoff.created_at.desc())
+        .limit(1)
+    )
+
+
+@app.get("/time-week", response_class=HTMLResponse)
+def time_week_page(request: Request, of: str | None = None):
+    """A client's week: each day's total and whether it's been entered yet."""
+    d = _day(of)
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        w = timetrack.week(db, chosen, d)
+        return _page(
+            request,
+            "time_week.html",
+            page="time",
+            w=w,
+            client=chosen,
+            client_names=names,
+            prev=w["monday"] - timedelta(days=7),
+            next=w["monday"] + timedelta(days=7),
+            # Back to a day: the one asked about (today, by default), which is in this week.
+            day=d,
+            titles=work.titles(db, [p.id for p in service.projects(db)]),
+            name_to_id={p.name: p.id for p in service.projects(db)},
+        )
+
+
+@app.post("/time/{day}/entries")
+async def time_add(request: Request, day: str):
+    """Add time by hand (a meeting), or correct a block: the entry wins over computed time
+    wherever they overlap."""
+    auth.actor(request)
+    d = _day(day)
+    f = await _form(request)
+    tz = _tz()
+    try:
+        start = datetime.combine(
+            d, datetime.strptime(f.get("start", ""), "%H:%M").time(), tzinfo=tz
+        )
+        end = datetime.combine(d, datetime.strptime(f.get("end", ""), "%H:%M").time(), tzinfo=tz)
+    except ValueError:
+        note = "Start and end are times like 09:30."
+    else:
+        with session() as db:
+            try:
+                timetrack.add_entry(
+                    db, f.get("project", ""), start, end, f.get("tracker_id"), f.get("note")
+                )
+                note = "Saved."
+            except (service.WriteRefused, LookupError) as e:
+                db.rollback()
+                note = str(e)
+    return _back(f"/time/{d.isoformat()}", f.get("client", ""), note)
+
+
+@app.post("/time/entries/{entry_id}/delete")
+async def time_delete(request: Request, entry_id: int):
+    who = auth.actor(request)
+    f = await _form(request)
+    with session() as db:
+        t = db.get(TimeEntry, entry_id)
+        if t is None:
+            raise HTTPException(404, "No such entry.")
+        d = t.start.astimezone(_tz()).date()
+        timetrack.remove(db, entry_id, source=f"board:{who}"[:50])
+    return _back(f"/time/{d.isoformat()}", f.get("client", ""), "Removed.")
+
+
+@app.post("/time/{day}/possible")
+async def time_possible(request: Request, day: str):
+    """Keep possible time (optionally with another ticket) or drop it."""
+    auth.actor(request)
+    d = _day(day)
+    f = await _form(request)
+    client = f.get("client") or None
+    try:
+        with session() as db:
+            done = timetrack.settle_possible(
+                db,
+                client,
+                d,
+                f.get("id", ""),
+                f.get("action") == "keep",
+                f.get("tracker_id") or None,
+            )
+        note = "Kept." if done == "kept" else "Dropped: it won't be suggested again."
+    except service.WriteRefused as e:
+        note = str(e)
+    return _back(f"/time/{d.isoformat()}", f.get("client", ""), note)
+
+
+@app.post("/time/entries/{entry_id}/keep")
+async def time_keep(request: Request, entry_id: int):
+    """Keep or drop a session's proposed time."""
+    auth.actor(request)
+    f = await _form(request)
+    with session() as db:
+        t = db.get(TimeEntry, entry_id)
+        d = t.start.astimezone(_tz()).date() if t else _day(None)
+        try:
+            timetrack.keep(db, entry_id, f.get("keep") == "yes")
+            note = "Kept." if f.get("keep") == "yes" else "Dropped."
+        except service.WriteRefused as e:
+            note = str(e)
+    return _back(f"/time/{d.isoformat()}", f.get("client", ""), note)
+
+
+@app.post("/time/assign")
+async def time_assign(request: Request):
+    """A folder that matched no project belongs to one: its time moves with it."""
+    auth.actor(request)
+    f = await _form(request)
+    with session() as db:
+        try:
+            n = timetrack.assign(db, f.get("dir", ""), f.get("project", ""))
+            note = f"{f.get('dir')} now belongs to {f.get('project')} ({n} events moved)."
+        except LookupError as e:
+            note = str(e)
+    day = f.get("day", "")
+    try:
+        day = date.fromisoformat(day).isoformat()
+    except ValueError:
+        day = _day(None).isoformat()
+    return _back(f"/time/{day}", f.get("client", ""), note)
+
+
+# ---- settings ---------------------------------------------------------------------------
+
+
+def _settings(
+    request: Request,
+    *,
+    note: str = "",
+    new_token: str = "",
+    new_name: str = "",
+    tool: str = "claude-code",
+    name: str = "",
+    command: str = "",
+):
+    path = config.config_path()
+    with session() as db:
+        token_rows = tokens.listing(db)
+    cfg = sso.get()
+    rows = config.effective()
+    for r in rows:  # what was set on the board shows as such
+        if cfg.sources.get(r["name"]) == "board":
+            r["value"], r["source"] = config.mask(r["name"], cfg.values[r["name"]]), "board"
+    resp = _page(
+        request,
+        "settings.html",
+        page="settings",
+        rows=rows,
+        sso_cfg=cfg,
+        auth_mode=auth.mode(),
+        mode_locked=auth._mode_set(),
+        redirect_uri=settings().board_url.rstrip("/") + "/auth/callback",
+        tested=bool(cfg.tested) and cfg.tested == cfg.fingerprint(),
+        config_file=str(path) if path else None,
+        version=__version__,
+        tokens=token_rows,
+        boot_token=tokens.bootstrap(),
+        note=note,
+        new_token=new_token,
+        new_name=new_name,
+        tools=connect.TOOLS,
+        machine=_machine(request),
+        tool=tool,
+        name=name,
+        command=command,
+        board_url=settings().board_url.rstrip("/"),
+        here=str(request.base_url).rstrip("/"),
+        client=request.query_params.get("client") or None,
+        client_names=[],
+    )
+    if new_token or command:
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request, note: str = ""):
+    """API tokens, then every effective setting, its value (secrets masked) and where it came
+    from."""
+    return _settings(request, note=note)
+
+
+@app.post("/settings/tokens", response_class=HTMLResponse)
+async def token_create(request: Request):
+    """A named API token. The page that answers is the only place it's ever shown."""
+    auth.actor(request)
+    f = await _form(request)
+    name = " ".join((f.get("name") or "").split())[:100] or "token"
+    with session() as db:
+        _, token = tokens.new(db, name)
+    return _settings(request, new_token=token, new_name=name)
+
+
+@app.post("/settings/tokens/{token_id}/revoke")
+async def token_revoke(request: Request, token_id: int):
+    auth.actor(request)
+    with session() as db:
+        try:
+            row = tokens.revoke(db, token_id)
+            note = f"Revoked {row.name}."
+        except LookupError as e:
+            note = str(e)
+    return RedirectResponse(f"/settings?note={quote(note)}", 303)
+
+
+# ---- single sign-on (Settings → Sign-in) ---------------------------------------------
+
+
+@app.post("/settings/sso")
+async def sso_save(request: Request):
+    """Save the provider's details. Values set in the environment or ledger.toml stay as they
+    are; a blank secret keeps the stored one."""
+    auth.actor(request)
+    f = await _form(request)
+    cfg = sso.get()
+    values: dict[str, str | None] = {}
+    for name in sso.FIELDS:
+        if cfg.locked(name) or name not in f:
+            continue
+        value = " ".join((f.get(name) or "").split()) if name != "oidc_client_secret" else f[name]
+        if name == "oidc_client_secret" and not value:
+            continue
+        if name == "oidc_issuer" and value and not value.startswith(("https://", "http://")):
+            return RedirectResponse(
+                "/settings?" + urlencode({"note": "The issuer must be an https:// URL."}) + "#sso",
+                303,
+            )
+        values[name] = value
+    sso.save(values)
+    note = "Saved. Run a test sign-in before switching single sign-on on."
+    if sso.get().enabled and sso.get().tested != sso.get().fingerprint():
+        sso.save({sso.ENABLED: "0"})
+        note = "Saved. Single sign-on is off until a test sign-in works with these settings."
+    return RedirectResponse("/settings?" + urlencode({"note": note}) + "#sso", 303)
+
+
+@app.post("/settings/sso/switch")
+async def sso_switch(request: Request):
+    """Switch single sign-on on (only after a test sign-in with exactly these settings) or off,
+    and whether password sign-in stays on beside it."""
+    auth.actor(request)
+    f = await _form(request)
+    if auth._mode_set():
+        note = "Sign-in is set by auth_mode in the environment or ledger.toml, not here."
+        return RedirectResponse("/settings?" + urlencode({"note": note}) + "#sso", 303)
+    cfg = sso.get()
+    passwords = "1" if f.get("passwords") else "0"
+    if f.get("action") == "on":
+        if not cfg.complete() or cfg.tested != cfg.fingerprint():
+            note = "Run a test sign-in with these settings first, so nobody gets locked out."
+        else:
+            sso.save({sso.ENABLED: "1", sso.PASSWORDS: passwords})
+            note = "Single sign-on is on." + (
+                " Password sign-in still works too." if passwords == "1" else ""
+            )
+    elif f.get("action") == "off":
+        sso.save({sso.ENABLED: "0"})
+        note = "Single sign-on is off: sign in with a password."
+    else:
+        sso.save({sso.PASSWORDS: passwords})
+        note = "Saved."
+    return RedirectResponse("/settings?" + urlencode({"note": note}) + "#sso", 303)
+
+
+# ---- export -----------------------------------------------------------------------------
+
+
+@app.get("/export/time.csv")
+def export_time(request: Request, start: str = "", end: str = "", client: str = ""):
+    """Billed time for a range of days as CSV, as the Time page shows it."""
+    from .. import export
+
+    today = _day(None)
+    try:
+        a = date.fromisoformat(start) if start else today - timedelta(days=30)
+        b = date.fromisoformat(end) if end else today
+        with session() as db:
+            text = export.time_csv(db, client or None, a, b)
+    except (ValueError, service.WriteRefused) as e:
+        return PlainTextResponse(str(e), status_code=400)
+    name = f"ledger-time-{a.isoformat()}-to-{b.isoformat()}.csv"
+    return PlainTextResponse(
+        text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@app.get("/export/ledger.json")
+def export_all(request: Request):
+    """Every record as JSON (no passwords, tokens or instance secrets)."""
+    import json
+
+    from .. import export
+
+    with session() as db:
+        data = export.everything(db)
+    name = f"ledger-{_day(None).isoformat()}.json"
+    return PlainTextResponse(
+        json.dumps(data, indent=1),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+# ---- connect ----------------------------------------------------------------------------
+
+
+def _machine(request: Request) -> str:
+    """A guess at the machine from the browser, for the token's name. Only a default."""
+    ua = request.headers.get("user-agent", "")
+    for marker, name in (
+        ("Macintosh", "Mac"),
+        ("Windows", "Windows"),
+        ("CrOS", "Chromebook"),
+        ("Linux", "Linux"),
+    ):
+        if marker in ua:
+            return name
+    return "this machine"
+
+
+@app.get("/connect")
+def connect_page():
+    """Connect lives in Settings now; old links land there."""
+    return RedirectResponse("/settings#connect", 303)
+
+
+@app.post("/connect", response_class=HTMLResponse)
+async def connect_create(request: Request):
+    """A token named after the tool and machine, and the command that sets the machine up."""
+    auth.actor(request)
+    f = await _form(request)
+    tool = f.get("tool") if f.get("tool") in connect.TOOLS else "claude-code"
+    name = " ".join((f.get("name") or "").split())[:100]
+    name = name or f"{connect.TOOLS[tool]} on {_machine(request)}"
+    with session() as db:
+        _, token = tokens.new(db, name)
+    return _settings(request, tool=tool, name=name, command=connect.command(tool, token))
+
+
+@app.get("/connect/claude-code.sh")
+def connect_claude_code():
+    """Sets up Claude Code: MCP, the time hook and importer, the token file. Holds no token."""
+    return PlainTextResponse(connect.claude_code_script(), media_type="text/x-shellscript")
+
+
+@app.get("/connect/codex.sh")
+def connect_codex():
+    """Sets up Codex: MCP, the time hook and importer, the token file. Holds no token."""
+    return PlainTextResponse(connect.codex_script(), media_type="text/x-shellscript")
+
+
+@app.get("/connect/{name}.md.snippet")
+def connect_snippet(name: str):
+    """The instructions for a project's CLAUDE.md or AGENTS.md."""
+    if name not in ("CLAUDE", "AGENTS"):
+        raise HTTPException(404, "Not found")
+    return PlainTextResponse(connect.snippet(f"{name}.md"), media_type="text/markdown")

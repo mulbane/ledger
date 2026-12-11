@@ -1,0 +1,42 @@
+name: Something's wrong
+description: Ledger does something it shouldn't, or the docs don't match what happens.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: "1. ...\n2. ..."
+  - type: input
+    id: version
+    attributes:
+      label: Ledger version
+      description: Shown at the top of the Settings page, or `ledger --version`.
+    validations: { required: true }
+  - type: dropdown
+    id: run
+    attributes:
+      label: How you run it
+      options: [Docker, Docker Compose, pip, Kubernetes, Other]
+    validations: { required: true }
+  - type: dropdown
+    id: db
+    attributes:
+      label: Database
+      options: [SQLite (default), Postgres, MariaDB]
+  - type: input
+    id: assistant
+    attributes:
+      label: Coding assistant and version
+      placeholder: e.g. Claude Code 2.1.341, codex-cli 0.177.0
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: From `docker logs ledger`. Please remove anything private first.
+      render: text

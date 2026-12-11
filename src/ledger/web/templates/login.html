@@ -1,0 +1,14 @@
+{% extends "_auth_base.html" %}
+{% block title %}Sign in · {{ title }}{% endblock %}
+{% block body %}
+<h1>Sign in to {{ title }}</h1>
+{% if error %}<p class="err">{{ error }}</p>{% endif %}
+{% if sso %}<a class="btn" href="/auth/login?next={{ next|urlencode }}">Sign in with single sign-on</a>
+<p class="or">or with a password</p>{% endif %}
+<form method="post" action="/login">
+  <input type="hidden" name="next" value="{{ next }}">
+  <label>Username<input name="username" autocomplete="username" required{% if not sso %} autofocus{% endif %}></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit"{% if sso %} class="secondary"{% endif %}>Sign in</button>
+</form>
+{% endblock %}

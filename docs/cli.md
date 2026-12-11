@@ -1,0 +1,24 @@
+# The `ledger` command
+
+For installs with pip, or inside the container (`docker exec ledger ledger ...`).
+
+```sh
+ledger serve                  # the board and MCP at /mcp (migrates first)
+ledger mcp --port 8001        # MCP alone, at http://localhost:8001/mcp
+ledger migrate                # bring the schema up to date
+ledger add <project> --client <client> --dirs <folder,folder> --priority 1
+ledger configure <project> --priority 2 --status parked --rules "Never touch migrations."
+ledger token new --name <what>    # ledger token list / ledger token revoke <n>
+ledger user create <name>         # ledger user passwd <name> / ledger user list
+ledger time 2026-01-15            # a day's billable time per client
+ledger backup <path>
+printf '%s' "$TOKEN" | ledger token adopt --name laptop   # keep an existing token as a named one
+ledger export time --since 2026-01-01 --until 2026-01-31 -o time.csv   # billed time as CSV
+ledger export all -o ledger.json        # every record as JSON (no passwords or tokens)
+ledger db move --to <database URL>    # copy everything to another database (--force: replace)
+ledger seed-demo                  # made-up demo data and a demo / demo user
+```
+
+Example Kubernetes manifests (placeholders only) are in [`deploy/kubernetes/`](../deploy/kubernetes/).
+
+[Back to the README](../README.md)

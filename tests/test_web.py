@@ -1,0 +1,426 @@
+"""The board's pages and forms, the Settings page, and MCP over HTTP."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from ledger import config, service, tokens, work
+from ledger.db import session
+
+
+def test_projects_pages_and_the_owners_settings_form(board, stranger):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "data-pipeline", client="Globex", priority=2)
+        work.record(db, "billing-api", tracker_id="ABC-7", state="in review", source="mcp")
+    home = board.get("/").text
+    assert "Acme Robotics" in home and "ABC-7" in home and "in review" in home
+    assert "<title>Ledger</title>" in home
+    projects = board.get("/projects?client=acme robotics").text
+    assert "billing-api" in projects and "data-pipeline" not in projects and "P3" in projects
+    page = board.get("/projects/billing-api").text
+    assert "ABC-7" in page and "billing-api" in page
+    assert 'href="/standups?client=Acme%20Robotics"' in page, "the navigation keeps the client"
+    form = {"client": "Acme Robotics Inc", "dirs": "billing-api, billing-tools", "priority": "2"}
+    assert stranger.post("/projects/billing-api/settings", data=form).status_code == 403
+    evil = {"origin": "https://elsewhere.example"}
+    assert board.post("/projects/billing-api/settings", data=form, headers=evil).status_code == 403
+    r = board.post("/projects/billing-api/settings", data=form, follow_redirects=False)
+    assert r.status_code == 303 and "Saved" in r.headers["location"]
+    with session() as db:
+        p = service.find(db, "billing-api")
+        assert p.client == "Acme Robotics Inc" and p.dirs == ["billing-api", "billing-tools"]
+        assert p.priority == 2
+    bad = {**form, "next_step": "account 123456789012"}
+    r = board.post("/projects/billing-api/settings", data=bad, follow_redirects=False)
+    assert "12-digit" in r.headers["location"]
+    assert board.get("/projects/nope").status_code == 404
+
+
+def test_an_empty_board_says_how_to_start(board):
+    page = board.get("/").text
+    assert "No projects yet" in page and "/projects#add" in page and "/settings#connect" in page
+    for path in (
+        "/projects",
+        "/standups",
+        "/time",
+        "/time-week",
+        "/settings",
+        "/connect",
+        "/healthz",
+    ):
+        assert board.get(path).status_code == 200, path
+
+
+def test_the_settings_page_shows_every_setting_and_where_it_came_from(board, monkeypatch):
+    monkeypatch.setenv("LEDGER_IDLE_MINUTES", "25")
+    page = board.get("/settings").text
+    for name in config.Settings.model_fields:
+        assert f"<code>{name}</code>" in page, name
+    rows = {r["name"]: r for r in config.effective(config.Settings())}
+    assert rows["idle_minutes"] == {"name": "idle_minutes", "value": "25", "source": "environment"}
+    assert rows["round_minutes"]["source"] == "default"
+
+
+def test_settings_from_a_toml_file_and_the_environment(tmp_path, monkeypatch):
+    f = tmp_path / "ledger.toml"
+    f.write_text('title = "Team Ledger"\nidle_minutes = 30\nstandup_weekdays = ["mon", "wed"]\n')
+    monkeypatch.setenv("LEDGER_CONFIG", str(f))
+    monkeypatch.setenv("LEDGER_IDLE_MINUTES", "10")
+    s = config.Settings()
+    assert s.title == "Team Ledger" and s.idle_minutes == 10, "the environment wins"
+    assert s.weekday_numbers() == {0, 2}
+    rows = {r["name"]: r["source"] for r in config.effective(s)}
+    assert rows["title"] == "ledger.toml" and rows["idle_minutes"] == "environment"
+
+
+def test_secrets_are_masked_on_the_settings_page(board, monkeypatch):
+    monkeypatch.setenv("LEDGER_API_TOKEN", "boot-token-value-123")
+    monkeypatch.setenv("LEDGER_OIDC_CLIENT_SECRET", "client-secret-value-456")
+    monkeypatch.setenv("LEDGER_SESSION_SECRET", "session-secret-value-789")
+    s = config.Settings(database_url="postgresql+psycopg://ledger:db-pass-value@db:5432/ledger")
+    rows = {r["name"]: r["value"] for r in config.effective(s)}
+    assert rows["api_token"] == rows["oidc_client_secret"] == rows["session_secret"] == "********"
+    assert (
+        "db-pass-value" not in rows["database_url"] and "ledger:***@db:5432" in rows["database_url"]
+    )
+    assert config.mask("api_token", "") == "(not set)"
+    monkeypatch.setattr(config, "settings", lambda: s)
+    page = board.get("/settings").text
+    for secret in ("boot-token-value-123", "client-secret-value-456", "session-secret-value-789"):
+        assert secret not in page
+    assert "db-pass-value" not in page
+
+
+def test_oidc_mode_sends_the_board_to_sign_in_but_not_the_machine_endpoints(s, monkeypatch, board):
+    monkeypatch.setattr(s, "auth_mode", "oidc")
+    assert board.get("/").status_code == 503, "on but not configured: fails closed"
+    monkeypatch.setattr(s, "oidc_issuer", "https://id.example.com")
+    monkeypatch.setattr(s, "oidc_client_id", "ledger")
+    monkeypatch.setattr(s, "oidc_client_secret", "x")
+    monkeypatch.setattr(s, "session_secret", "y")
+    r = board.get("/projects", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"].startswith("/login")
+    r = board.get("/login", follow_redirects=False)
+    assert r.headers["location"].startswith("/auth/login"), "local sign-in hands over to OIDC"
+    assert board.get("/healthz").status_code == 200
+    assert board.post("/api/activity", json={}).status_code == 401, "token, not sign-in"
+
+
+def test_tokens_are_stored_hashed_and_can_be_revoked(s, monkeypatch):
+    with session() as db:
+        row, token = tokens.new(db, "laptop")
+        tid = row.id
+        assert token not in (row.token_hash, row.prefix) and token.startswith(row.prefix)
+    assert tokens.valid(token) and not tokens.valid("ldg_nope") and not tokens.valid("")
+    with session() as db:
+        tokens.revoke(db, tid)
+    assert not tokens.valid(token)
+    monkeypatch.setattr(s, "api_token", "bootstrap-123")
+    assert tokens.valid("bootstrap-123") and not tokens.valid("bootstrap-12")
+
+
+def _rpc(client, token, method, params=None, id=1):
+    headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+    body = {"jsonrpc": "2.0", "id": id, "method": method, "params": params or {}}
+    return client.post("/mcp", json=body, headers=headers)
+
+
+def test_mcp_over_http_needs_a_token_and_records_handoffs(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        _, token = tokens.new(db, "session")
+    assert _rpc(board, None, "tools/list").status_code == 401
+    init = _rpc(
+        board,
+        token,
+        "initialize",
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    )
+    assert init.status_code == 200, init.text
+    listed = _rpc(board, token, "tools/list", id=2).json()
+    names = {t["name"] for t in listed["result"]["tools"]}
+    assert {
+        "list_projects",
+        "project_brief",
+        "record_handoff",
+        "set_next_step",
+        "standup",
+        "save_standup",
+        "record_decision",
+        "mark_posted",
+        "drop_decision",
+        "record_question",
+        "answer_question",
+        "time_day",
+        "time_week",
+        "mark_entered",
+        "settle_possible",
+        "record_time",
+        "correct_time",
+        "exclude_time",
+        "remove_time",
+        "whats_next",
+    } == names
+    call = _rpc(
+        board,
+        token,
+        "tools/call",
+        {
+            "name": "record_handoff",
+            "arguments": {
+                "project": "billing-api",
+                "tracker_id": "ABC-42",
+                "state": "in progress",
+                "title": "Migrate billing to the new API",
+            },
+        },
+        id=3,
+    ).json()
+    text = call["result"]["content"][0]["text"]
+    assert '"recorded": true' in text
+    refused = _rpc(
+        board,
+        token,
+        "tools/call",
+        {
+            "name": "record_handoff",
+            "arguments": {
+                "project": "billing-api",
+                "tracker_id": "ABC-42",
+                "state": "done",
+                "done": "wrote it all",
+            },
+        },
+        id=4,
+    ).json()
+    assert "references only" in refused["result"]["content"][0]["text"]
+    with session() as db:
+        assert work.brief(db, "billing-api")["open_items"][0]["tracker_id"] == "ABC-42"
+
+
+def test_the_standup_tool_returns_todays_draft(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-1",
+            state="done",
+            source="x",
+            at=(datetime.now(UTC) - timedelta(days=1)).isoformat(),
+        )
+        _, token = tokens.new(db, "session")
+    out = _rpc(
+        board,
+        token,
+        "tools/call",
+        {"name": "standup", "arguments": {"client": "acme robotics"}},
+    ).json()
+    text = out["result"]["content"][0]["text"]
+    assert "todays_notes" in text and "ABC-1" in text
+
+
+def test_every_setting_is_documented():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    example = (root / "ledger.example.toml").read_text()
+    table = (root / "docs" / "configuration.md").read_text()
+    for name in config.Settings.model_fields:
+        assert f"# {name} = " in example or f"[{name}]" in example, name
+        assert f"| `{name}` |" in table, name
+
+
+def test_demo_walkthrough_fixes(board):
+    """Totals under every time table; answered questions kept and shown; time without a
+    ticket named by its note; real buttons; "touched" counting time, not only handoffs."""
+    from zoneinfo import ZoneInfo
+
+    from ledger import timetrack
+
+    tz = ZoneInfo(config.settings().timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="in progress",
+            source="mcp",
+            at=(datetime.now(UTC) - timedelta(days=5)).date().isoformat(),
+        )
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=60), "ACME-1")
+        timetrack.add_entry(
+            db,
+            "billing-api",
+            t0 + timedelta(hours=2),
+            t0 + timedelta(hours=2, minutes=30),
+            note="Team sync",
+        )
+        q = work.record_question(
+            db, "billing-api", text="Which currency for rounding?", source="mcp"
+        )
+        db.flush()
+        work.answer_question(db, q.id, answer="The customer's currency", source="board")
+    day = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    assert day.count("<span>Total</span><span>1h 30m</span>") == 2, "list and totals"
+    assert "Team sync" in day and "No ticket" not in day
+    assert 'class="small"' in day and 'class="quiet">Correct' not in day
+    week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
+    assert "Total this week</span><span>1h 30m" in week and "Team sync" in week
+    assert week.count("Total this week</span><span>1h 30m") == 2, "under the days and the tickets"
+    assert f'href="/time/{d.isoformat()}?client=Acme%20Robotics">← Day view' in week
+    page = board.get("/projects/billing-api").text
+    assert "Answered questions" in page and "The customer&#39;s currency" in page
+    projects = board.get("/projects?client=Acme Robotics").text
+    assert "touched" in projects and "touched 5d ago" not in projects, (
+        "time counts, not only handoffs"
+    )
+    with session() as db:
+        brief = work.brief(db, "billing-api")
+    assert brief["recent_answers"][0]["answer"] == "The customer's currency"
+
+
+def test_pages_refuse_to_be_framed_and_say_no_sniffing(board):
+    r = board.get("/settings")
+    assert r.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_export_time_as_csv_and_everything_as_json(board):
+    import csv
+    import io
+    import json
+    from zoneinfo import ZoneInfo
+
+    from ledger import timetrack
+
+    tz = ZoneInfo(config.settings().timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="in progress",
+            source="mcp",
+            title="Fix the invoice rounding",
+        )
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=60), "ACME-1")
+        timetrack.add_entry(
+            db,
+            "billing-api",
+            t0 + timedelta(hours=2),
+            t0 + timedelta(hours=2, minutes=30),
+            note="Team sync",
+        )
+        tokens.new(db, "laptop")
+
+    r = board.get(f"/export/time.csv?start={d.isoformat()}&end={d.isoformat()}")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert "attachment" in r.headers["content-disposition"]
+    rows = list(csv.DictReader(io.StringIO(r.text)))
+    assert [(x["start"], x["minutes"], x["ticket"], x["title"], x["note"]) for x in rows] == [
+        ("09:00", "60", "ACME-1", "Fix the invoice rounding", ""),
+        ("11:00", "30", "", "", "Team sync"),
+    ]
+    assert rows[0]["client"] == "Acme Robotics" and rows[0]["hours"] == "1.00"
+    assert board.get("/export/time.csv?start=2026-03-10&end=2026-03-01").status_code == 400
+
+    data = board.get("/export/ledger.json").json()
+    assert {"projects", "tickets", "handoffs", "time_entries"} <= set(data["tables"])
+    assert not {"users", "api_tokens", "meta", "write_log"} & set(data["tables"])
+    assert data["tables"]["projects"][0]["name"] == "billing-api"
+    assert "ldg_" not in json.dumps(data) and "argon2" not in json.dumps(data)
+
+    week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
+    assert "/export/time.csv?start=" in week and "Download CSV" in week
+    assert 'id="export"' in board.get("/settings").text
+
+
+def test_pages_keep_current_the_rail_counts_what_needs_you_and_the_ticket_example(board):
+    from ledger import timetrack
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(db, "billing-api", tracker_id="ACME-9", state="in progress", source="mcp")
+        work.record_decision(db, "billing-api", tracker_id="ACME-9", text="Ship it", source="mcp")
+        timetrack.record(db, dir="mystery", branch="", session_id="s", event="prompt")
+    for path in ("/", "/projects", "/standups", "/time"):
+        assert "location.reload()" in board.get(path).text, path
+    settings_page = board.get("/settings").text
+    assert "location.reload()" not in settings_page, "a token shown once mustn't be reloaded away"
+    assert 'title="Needs you">2<' in settings_page, "a decision and an unmatched folder"
+    assert 'placeholder="ACME-9"' in board.get("/time?client=Acme Robotics").text
+
+
+def test_the_bootstrap_token_is_shown_and_can_be_adopted(board, monkeypatch):
+    from typer.testing import CliRunner
+
+    from ledger.cli import app as cli
+
+    token = "ldg_" + "b" * 40
+    monkeypatch.setenv("LEDGER_API_TOKEN", token)
+    config.reset()
+    page = board.get("/settings").text
+    assert "set by <code>LEDGER_API_TOKEN</code>" in page and token not in page
+    r = CliRunner().invoke(cli, ["token", "adopt", "--name", "laptop"], input=token + "\n")
+    assert r.exit_code == 0, r.output
+    monkeypatch.delenv("LEDGER_API_TOKEN")
+    config.reset()
+    assert tokens.valid(token), "still valid once the variable is gone"
+    assert "laptop" in board.get("/settings").text
+    assert (
+        CliRunner().invoke(cli, ["token", "adopt", "--name", "x"], input=token + "\n").exit_code
+        == 1
+    )
+
+
+def test_today_can_go_back_a_day(board):
+    from zoneinfo import ZoneInfo
+
+    from ledger import timetrack
+
+    tz = ZoneInfo(config.settings().timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=10)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-7",
+            state="in review",
+            source="mcp",
+            title="Retry webhooks",
+            at=t0.isoformat(),
+        )
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=45), "ACME-7")
+        work.save_standup(
+            db,
+            "Acme Robotics",
+            d,
+            yesterday="Shipped the retries.",
+            today="Review.",
+            blockers="None.",
+            source="mcp",
+        )
+    today_page = board.get("/?client=Acme Robotics").text
+    assert f'href="/?day={d.isoformat()}&client=Acme%20Robotics"' in today_page
+    past = board.get(f"/?day={d.isoformat()}&client=Acme Robotics").text
+    assert "What moved" in past and "Retry webhooks" in past and "in review" in past
+    assert "Shipped the retries." in past, "the saved standup"
+    assert ">45m<" in past and "Today →" in past
+    assert "location.reload()" not in past, "an earlier day doesn't need refreshing"

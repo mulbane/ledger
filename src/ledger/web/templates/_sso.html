@@ -1,0 +1,34 @@
+{# Single sign-on, set up from the board. Values from the environment or ledger.toml are read-only. #}
+<section class="card" id="sso">
+  <div class="section-title"><h2>Sign-in</h2>
+    <span class="count">{% if auth_mode == "oidc" %}single sign-on{% elif auth_mode == "none" %}no sign-in{% else %}passwords{% endif %}</span></div>
+  <p class="why">Let people sign in with your own identity provider (Keycloak, Okta, Google, Microsoft Entra, anything that speaks OpenID Connect). In the provider, create an application with this redirect URI:</p>
+  <div class="copyline"><code id="redirect-uri">{{ redirect_uri }}</code><button type="button" data-copy="redirect-uri">Copy</button></div>
+  <form method="post" action="/settings/sso" class="stack" style="margin-top:14px">
+    {% for name, label, hint in [
+      ("oidc_issuer", "Issuer URL", "e.g. https://id.example.com/realms/main: the address before /.well-known/openid-configuration"),
+      ("oidc_client_id", "Client ID", ""),
+      ("oidc_client_secret", "Client secret", "Stored in Ledger's database. Leave blank to keep the current one."),
+      ("oidc_scopes", "Scopes", "Add groups if your provider sends groups only when asked (Dex, Okta)."),
+      ("oidc_group", "Only this group", "Optional. Without it, anyone your provider signs in can use the board."),
+      ("oidc_groups_claim", "Groups claim", "The ID-token claim that lists a person's groups."),
+    ] %}
+    <label for="f-{{ name }}">{{ label }}</label>
+    {% if sso_cfg.locked(name) %}<input id="f-{{ name }}" value="{{ '********' if name == 'oidc_client_secret' and sso_cfg.values[name] else sso_cfg.values[name] }}" disabled><span class="why">Set by LEDGER_{{ name|upper }} or ledger.toml.</span>
+    {% else %}<input id="f-{{ name }}" name="{{ name }}" {% if name == "oidc_client_secret" %}type="password" autocomplete="new-password" placeholder="{{ 'stored' if sso_cfg.values[name] else '' }}"{% else %}value="{{ sso_cfg.values[name] }}"{% endif %}>
+      {% if hint %}<span class="why">{{ hint }}</span>{% endif %}{% endif %}
+    {% endfor %}
+    {% if not (sso_cfg.locked("oidc_issuer") and sso_cfg.locked("oidc_client_id") and sso_cfg.locked("oidc_client_secret") and sso_cfg.locked("oidc_scopes") and sso_cfg.locked("oidc_group") and sso_cfg.locked("oidc_groups_claim")) %}<button type="submit">Save</button>{% endif %}
+  </form>
+  <div class="sso-actions">
+    {% if sso_cfg.complete() %}<a class="btn" href="/auth/login?test=1">Test sign-in</a>{% endif %}
+    {% if mode_locked %}<span class="why">Sign-in is set by <code>auth_mode</code> in the environment or ledger.toml.</span>
+    {% else %}<form method="post" action="/settings/sso/switch" class="inline">
+      <label class="check"><input type="checkbox" name="passwords" value="1" {{ "checked" if sso_cfg.passwords }}> Keep password sign-in on too</label>
+      {% if sso_cfg.enabled %}<button type="submit" name="action" value="off">Switch single sign-on off</button><button type="submit" name="action" value="save">Save</button>
+      {% else %}<button type="submit" name="action" value="on" class="primary" {{ "disabled" if not tested }}>Switch single sign-on on</button>{% endif %}
+    </form>
+    {% if not sso_cfg.enabled %}<span class="why">{% if tested %}The test sign-in worked with these settings.{% else %}Run a test sign-in first: it signs you in at the provider and reports back, without changing how anyone signs in.{% endif %}</span>{% endif %}
+    {% endif %}
+  </div>
+</section>

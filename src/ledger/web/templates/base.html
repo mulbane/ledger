@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% block title %}{{ settings().title }}{% endblock %}</title>
+<style>
+  /* An app shell: a rail of places to go, a page heading, cards and real buttons.
+     System fonts only: the board loads nothing from outside. */
+  :root {
+    --bg:#f4f5f3; --rail:#eaedea; --panel:#ffffff; --fg:#1b211e; --muted:#5f6a64; --line:#dce1dc;
+    --accent:#2c6e5a; --accent-fg:#ffffff; --accent-soft:#e2eee9;
+    --ok:#2f7d4f; --ok-soft:#e3f2e8; --warn:#9a6400; --warn-soft:#fbf1dd; --bad:#b23a2f; --bad-soft:#fbe6e3;
+    --q:#4b45a8; --q-soft:#e9e8fb;
+    --sans: -apple-system, "Segoe UI", system-ui, Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg:#121614; --rail:#171c19; --panel:#1b211e; --fg:#e5eae7; --muted:#98a49d; --line:#2b332f;
+    --accent:#6cc4a8; --accent-fg:#0f1a16; --accent-soft:#1d2f29;
+    --ok:#79c995; --ok-soft:#1b2b21; --warn:#e3ab4a; --warn-soft:#2c2415; --bad:#ef8378; --bad-soft:#321d1b;
+    --q:#a9a4f0; --q-soft:#24223f; color-scheme:dark; } }
+  * { box-sizing:border-box; }
+  html, body { margin:0; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.5 var(--sans); }
+  a { color:var(--accent); }
+  .shell { display:grid; grid-template-columns:224px minmax(0,1fr); min-height:100vh; }
+  .rail { background:var(--rail); border-right:1px solid var(--line); padding:18px 12px; display:flex;
+          flex-direction:column; gap:2px; position:sticky; top:0; height:100vh; overflow-y:auto; }
+  .brand { display:flex; align-items:center; gap:9px; font-weight:700; font-size:17px; padding:2px 10px 16px;
+           color:var(--fg); text-decoration:none; }
+  .brand .mark { width:24px; height:24px; border-radius:6px; background:var(--accent); color:var(--accent-fg);
+                 display:inline-grid; place-items:center; font-size:13px; }
+  .rail a.nav { display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:7px; color:var(--fg);
+                text-decoration:none; font-weight:500; }
+  .rail a.nav:hover { background:var(--panel); }
+  .rail a.nav.on { background:var(--panel); box-shadow:0 0 0 1px var(--line); }
+  .rail svg, .topbar svg { width:16px; height:16px; stroke:var(--muted); fill:none; stroke-width:1.8;
+                           stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  .rail .who { margin-top:auto; font-size:12px; color:var(--muted); padding:12px 10px 0; }
+  .topbar { display:none; }
+  main { padding:28px 36px 56px; min-width:0; }
+  .page { max-width:1100px; }
+  @media (max-width: 800px) {
+    .shell { grid-template-columns:minmax(0,1fr); }
+    .rail { display:none; }
+    .topbar { display:flex; align-items:center; gap:12px; position:sticky; top:0; z-index:5; background:var(--rail);
+              border-bottom:1px solid var(--line);
+              padding:10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); }
+    .topbar .brand { padding:0; }
+    .topbar details { margin-left:auto; position:relative; }
+    .topbar summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:6px; font-weight:600; }
+    .topbar summary::-webkit-details-marker { display:none; }
+    .topbar .menu { position:absolute; right:0; top:calc(100% + 8px); background:var(--panel); border:1px solid var(--line);
+                    border-radius:10px; padding:6px; min-width:230px; box-shadow:0 8px 24px rgba(0,0,0,.18); display:grid; gap:2px; }
+    .topbar .menu a.nav { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:7px; color:var(--fg); text-decoration:none; }
+    .topbar .menu a.nav.on { background:var(--rail); }
+    main { padding:20px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); }
+  }
+  .head { margin:0 0 20px; }
+  .head h1 { font-size:22px; letter-spacing:-.01em; margin:0 0 4px; text-wrap:balance; }
+  .sub { color:var(--muted); margin:0; max-width:72ch; }
+  h2 { font-size:15px; font-weight:600; margin:0 0 12px; }
+  h3 { font-size:14px; margin:16px 0 8px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; min-width:0; }
+  .why { color:var(--muted); font-size:13px; }
+  details > summary { cursor:pointer; }
+  .btn, button { display:inline-flex; align-items:center; gap:6px; font:600 13px var(--sans); padding:6px 12px;
+                 border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--fg);
+                 text-decoration:none; cursor:pointer; white-space:nowrap; }
+  .btn:hover, button:hover { border-color:var(--muted); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  button:disabled, button[disabled] { opacity:.45; cursor:not-allowed; }
+  input:disabled { opacity:.7; background:transparent; border-style:dashed; cursor:not-allowed; }
+  .badge { margin-left:auto; font-size:12px; font-weight:600; padding:0 7px; border-radius:10px;
+           background:var(--accent-soft); color:var(--accent); font-variant-numeric:tabular-nums; }
+  .badge.alert { background:var(--bad-soft); color:var(--bad); }
+  button.quiet { border-color:transparent; background:none; color:var(--muted); }
+  button.small { padding:3px 10px; font-size:12px; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; } .actions form { margin:0; }
+  input, textarea, select { font:14px var(--sans); color:var(--fg); background:var(--bg); border:1px solid var(--line);
+                            border-radius:7px; padding:6px 8px; max-width:100%; }
+  label { font-size:13px; color:var(--muted); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  form.stack { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding:12px 0; max-width:40em; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  code { font:12px var(--mono); overflow-wrap:anywhere; }
+  .copyline { display:flex; gap:8px; align-items:flex-start; background:var(--bg); border:1px solid var(--line);
+              border-radius:7px; padding:8px 10px; margin:8px 0 12px; }
+  .copyline code { flex:1; min-width:0; font-size:13px; user-select:all; }
+  .shown-once { background:var(--warn-soft); border-radius:8px; padding:10px 12px; margin:8px 0 12px; }
+  .shown-once p { margin:0; }
+  {% include "_style.html" %}
+  {% block style %}{% endblock %}
+</style>
+</head>
+<body>
+{% macro icon(name) -%}
+{%- if name == "home" -%}<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+{%- elif name == "projects" -%}<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+{%- elif name == "standups" -%}<svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
+{%- elif name == "time" -%}<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+{%- elif name == "settings" -%}<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+{%- elif name == "connect" -%}<svg viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>
+{%- elif name == "menu" -%}<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+{%- endif -%}
+{%- endmacro %}
+{% macro navlinks() -%}
+  {% set cq = ("?client=" ~ (client|urlencode)) if client is defined and client else "" %}
+  <a class="nav {{ 'on' if page == 'home' }}" href="/{{ cq }}">{{ icon("home") }}Today{% if needs_you %}<span class="badge alert" title="Needs you">{{ needs_you }}</span>{% endif %}</a>
+  <a class="nav {{ 'on' if page == 'projects' }}" href="/projects{{ cq }}">{{ icon("projects") }}Projects</a>
+  <a class="nav {{ 'on' if page == 'standups' }}" href="/standups{{ cq }}">{{ icon("standups") }}Standups</a>
+  <a class="nav {{ 'on' if page == 'time' }}" href="/time{{ cq }}">{{ icon("time") }}Time</a>
+  <a class="nav {{ 'on' if page == 'settings' }}" href="/settings{{ cq }}">{{ icon("settings") }}Settings</a>
+{%- endmacro %}
+<div class="topbar">
+  <a class="brand" href="/"><span class="mark">{{ settings().title[:1] }}</span>{{ settings().title }}</a>
+  <details><summary>{{ icon("menu") }}Menu</summary>
+    <div class="menu">{{ navlinks() }}
+      {% if request.state.user is defined %}<div class="why" style="padding:8px 10px">{{ request.state.user }} · <form method="post" action="/logout" style="display:inline"><button type="submit" class="quiet" style="padding:0">Sign out</button></form></div>{% endif %}
+    </div>
+  </details>
+</div>
+<div class="shell">
+  <aside class="rail" aria-label="{{ settings().title }}">
+    <a class="brand" href="/"><span class="mark">{{ settings().title[:1] }}</span>{{ settings().title }}</a>
+    {{ navlinks() }}
+    {% if request.state.user is defined %}<div class="who">Signed in as {{ request.state.user }}<br><form method="post" action="/logout" style="display:inline"><button type="submit" class="quiet" style="padding:0">Sign out</button></form></div>{% endif %}
+  </aside>
+  <main><div class="page">
+    {% block header %}{% endblock %}
+    {% block body %}{% endblock %}
+  </div></main>
+</div>
+<script>
+// Copy buttons: data-copy names the element whose text is copied. Off a secure origin the
+// clipboard API isn't there, so the text is selected for copying by hand instead.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-copy]");
+  if (!b) return;
+  const el = document.getElementById(b.dataset.copy);
+  const done = () => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 2000); };
+  const select = () => { const r = document.createRange(); r.selectNodeContents(el);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "Press Ctrl/⌘-C"; };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(el.textContent.trim()).then(done, select);
+  else select();
+});
+</script>
+{% block scripts %}{% endblock %}
+{% if refresh is defined and refresh %}<script>
+// Keep the page current: reload every minute while it's in view and nothing is being typed.
+// Never while a field has unsaved changes.
+const unsaved = () => [...document.querySelectorAll("input:not([type=hidden]), textarea, select")].some(
+  (el) => el.tagName === "SELECT"
+    ? [...el.options].some((o) => o.selected !== o.defaultSelected)
+    : el.value !== el.defaultValue);
+setInterval(() => {
+  const a = document.activeElement;
+  const typing = a && a.matches("input, textarea, select");
+  if (document.visibilityState === "visible" && !typing && !unsaved()) location.reload();
+}, 60000);
+</script>{% endif %}
+</body>
+</html>

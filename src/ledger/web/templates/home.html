@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{# Today: what you're on now, what you've done so far, what's next, and the standup. #}
+{% block style %}
+  .now { display:flex; justify-content:space-between; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  .now .big { font-size:20px; font-weight:600; }
+  .live { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--ok); margin-right:6px; vertical-align:middle; }
+  .tl .row { grid-template-columns:120px minmax(0,1fr) auto; }
+  .tl .when { font-family:var(--mono); font-size:13px; color:var(--muted); }
+  .focus .row { grid-template-columns:96px minmax(0,1fr) auto; }
+  .what { font-size:12px; color:var(--muted); }
+  details.standup > summary { cursor:pointer; list-style:none; }
+  details.standup > summary::-webkit-details-marker { display:none; }
+{% endblock %}
+{% macro hm(m) %}{% if m >= 60 %}{{ (m // 60)|int }}h {{ "%02d"|format((m % 60)|int) }}m{% else %}{{ m|round|int }}m{% endif %}{% endmacro %}
+{% macro ticket(tid, title) %}{% if tid %}<span class="tid">{{ tid }}</span>{% if title %} {{ title }}{% endif %}{% elif title %}{{ title }}{% else %}<span class="why">No ticket</span>{% endif %}{% endmacro %}
+{% block header %}
+<div class="head">
+  {% include "_client_switch.html" %}
+  <h1>{{ today.strftime("%A, %B %-d") }}</h1>
+  <p class="sub"><a href="/?day={{ prev_day }}&client={{ client|urlencode }}">← {{ prev_day.strftime("%a") }}</a>
+    {% if c %} · <a href="/time?client={{ client|urlencode }}">{{ hm(c.today_minutes) }} today</a>{% endif %}
+    {% if past %} · <a href="/time/{{ today }}?client={{ client|urlencode }}">{{ hm(past.minutes) }}</a>
+      {% if next_day < real_today %} · <a href="/?day={{ next_day }}&client={{ client|urlencode }}">{{ next_day.strftime("%a") }} →</a>{% endif %}
+      · <a href="/?client={{ client|urlencode }}"><strong>Today →</strong></a>{% endif %}</p>
+</div>
+{% endblock %}
+{% block body %}
+{% if past %}
+<div class="grid2">
+  <div>
+    <section class="card">
+      <div class="section-title"><h2>What moved</h2><span class="count">{{ past.moved|length }}</span></div>
+      {% if past.moved %}<div class="rows">{% for m in past.moved %}
+        <div class="row"><span class="tid">{{ m.tracker_id }}</span><span>{% if m.title %}{{ m.title }} {% endif %}<span class="st {{ m.state|replace(' ', '-') }}">{{ m.state }}</span>{% if (past.moved|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ m.project }}</span>{% endif %}</span><span class="meta">{{ m.at|clock }}</span></div>
+      {% endfor %}</div>{% else %}<p class="why">No ticket moved this day.</p>{% endif %}
+    </section>
+    <section class="card">
+      <div class="section-title"><h2>Standup</h2><a class="why" href="/standups?client={{ client|urlencode }}">all days</a></div>
+      {% if past.notes %}{% set n = past.notes %}{% include "_notes.html" %}{% else %}<p class="why">No standup saved for this day.</p>{% endif %}
+    </section>
+  </div>
+  <div>
+    <section class="card tl">
+      <div class="section-title"><h2>Time</h2><a class="why" href="/time/{{ today }}?client={{ client|urlencode }}">edit</a></div>
+      {% if past.timeline %}<div class="rows">{% for r in past.timeline %}
+        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else r.note) }}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
+      {% endfor %}</div>
+      <div class="total"><span>Total</span><span>{{ hm(past.minutes) }}</span></div>{% else %}<p class="why">No time this day.</p>{% endif %}
+    </section>
+  </div>
+</div>
+{% elif not c %}
+<section class="card"><p class="why">No projects yet. <a href="/settings#connect">Connect</a> Claude Code or Codex, then <a href="/projects#add">add a project</a>.</p></section>
+{% else %}
+<section class="card">
+  {% if c.now %}<div class="now">
+    <div>{% if c.now.active %}<span class="live"></span><span class="why">Now</span>{% else %}<span class="why">Last worked on, {% if c.now.at.astimezone(tz).date() == today %}{{ c.now.at|clock }}{% else %}{{ c.now.at|when }}{% endif %}</span>{% endif %}
+      <div class="big">{{ ticket(c.now.tracker_id, c.now.title) }}</div>
+      <span class="why">{{ c.now.project }}</span></div>
+    <div class="why">{% if c.now.today %}{{ hm(c.now.today) }} on it today{% elif c.now.active %}just started{% endif %}</div>
+  </div>{% else %}<p class="why">Nothing yet today.</p>{% endif %}
+</section>
+<div class="grid2">
+  <div>
+    <section class="card focus">
+      <div class="section-title"><h2>Next</h2><span class="count">{{ c.focus|length }}</span></div>
+      {% if c.focus %}<div class="rows">{% for t in c.focus %}
+        <div class="row"><span class="tid">{{ t.tracker_id }}</span>
+          <span>{% if t.title %}{{ t.title }}<br>{% endif %}<span class="what">{{ t.what }}</span> <span class="st {{ t.state|replace(' ', '-') }}">{{ "up next" if t.state == "todo" else t.state }}</span>
+            {% if t.asks %}<details class="qs"><summary class="why">{{ t.asks|length }} question{{ "s" if t.asks|length != 1 }} to take in</summary>
+              {% for q in t.asks %}{% include "_question.html" %}{% endfor %}</details>{% endif %}</span>
+          <span class="meta">{{ t.since|ago(now) }}</span></div>
+      {% endfor %}</div>{% else %}<p class="why">Nothing else open.</p>{% endif %}
+    </section>
+    {% if c.decisions or c.loose_questions or c.waiting_time or c.unassigned %}<section class="card">
+      <h2>Needs you</h2>
+      <div class="rows">
+      {% for d in c.decisions %}<div class="row"><span class="tid">{{ d.tracker_id }}</span><span>Post: {{ d.decision }}</span><span class="meta">{{ d.decided|ago(now) }}</span></div>{% endfor %}
+      {% if c.waiting_time %}<div class="row"><span></span><span><a href="/time-week?client={{ client|urlencode }}">{{ c.waiting_time }} time entr{{ "ies" if c.waiting_time != 1 else "y" }} to keep or drop</a></span><span class="meta"></span></div>{% endif %}
+      {% if c.unassigned %}<div class="row"><span></span><span><a href="/time?client={{ client|urlencode }}">{{ c.unassigned|length }} folder{{ "s" if c.unassigned|length != 1 }} not matched to a project</a></span><span class="meta"></span></div>{% endif %}
+      </div>
+      {% if c.loose_questions %}<details class="qs" style="margin-top:8px"><summary><strong>{{ c.loose_questions|length }} other question{{ "s" if c.loose_questions|length != 1 }} to take in</strong> <span class="why">show</span></summary>
+        {% for q in c.loose_questions %}{% include "_question.html" %}{% endfor %}
+      </details>{% endif %}
+    </section>{% endif %}
+  </div>
+  <div>
+    <section class="card tl">
+      <div class="section-title"><h2>Today so far</h2><a class="why" href="/time?client={{ client|urlencode }}">edit</a></div>
+      {% if c.timeline %}<div class="rows">{% for r in c.timeline %}
+        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else r.note) }}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
+      {% endfor %}</div>
+      <div class="total"><span>Total today</span><span>{{ hm(c.today_minutes) }}</span></div>{% else %}<p class="why">No time yet today.</p>{% endif %}
+    </section>
+    {% if c.todays %}<section class="card">
+      <details class="standup" {% if c.standup_open %}open{% endif %}>
+        <summary class="section-title"><h2>Standup</h2><span class="why">{% if c.standup_open %}updates until {{ settings().standup_cutoff }}{% else %}show{% endif %}</span></summary>
+        {% if c.notes %}{% set n = c.notes %}{% include "_notes.html" %}
+        {% else %}{% set n = c.todays.draft %}
+          <div class="notes"><div class="text">{% for title, text, cls in (("Wins", n.wins, "wins"), ("Yesterday", n.yesterday, ""), ("Today", n.today, ""), ("Blockers", n.blockers, "")) %}{% if text %}<div class="{{ cls }}"><h3>{{ title }}</h3><pre>{{ text }}</pre></div>{% endif %}{% endfor %}</div>
+          <div class="actions" style="margin-top:12px"><button type="button" onclick="navigator.clipboard.writeText(this.closest('.notes').querySelector('.text').innerText).then(()=>{this.textContent='Copied'})">Copy</button></div></div>
+        {% endif %}
+        <p class="why"><a href="/standups?client={{ c.name|urlencode }}">past days</a></p>
+      </details>
+    </section>{% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,89 @@
+# Example only: replace every <placeholder> before applying.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: <namespace>
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ledger
+  namespace: <namespace>
+type: Opaque
+stringData:
+  # Leave LEDGER_DATABASE_URL out to use SQLite on the volume below.
+  # LEDGER_DATABASE_URL: postgresql+psycopg://<user>:<password>@<host>:5432/<database>
+  LEDGER_SESSION_SECRET: <a long random string>
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ledger-data
+  namespace: <namespace>
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger
+  namespace: <namespace>
+spec:
+  replicas: 1  # SQLite: exactly one
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: ledger}
+  template:
+    metadata:
+      labels: {app: ledger}
+    spec:
+      # Kubernetes adds LEDGER_* variables for Services named ledger (LEDGER_PORT=tcp://…),
+      # which would override Ledger's own settings.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: ledger
+          image: ghcr.io/mulbane/ledger:0.1.0
+          ports:
+            - containerPort: 8000
+          env:
+            - name: LEDGER_BOARD_URL
+              value: https://<ledger.example.com>
+            - name: LEDGER_TIMEZONE
+              value: <your time zone, e.g. Europe/Berlin>
+          envFrom:
+            - secretRef:
+                name: ledger
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8000}
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8000}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ledger-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ledger
+  namespace: <namespace>
+spec:
+  selector: {app: ledger}
+  ports:
+    - port: 80
+      targetPort: 8000

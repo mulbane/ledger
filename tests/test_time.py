@@ -1,0 +1,457 @@
+"""Time from session activity, hand entries, proposals and the Toggl flow."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from ledger import service, timetrack, tokens, work
+from ledger.db import session
+from ledger.models import ActivityEvent
+
+
+@pytest.fixture
+def token():
+    with session() as db:
+        _, t = tokens.new(db, "test")
+    return t
+
+
+def test_time_from_session_activity_through_to_toggl(s, board, token):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+    hook = board.get("/api/time/hook.sh").text
+    assert "/api/activity" in hook and "exit 0" in hook and token not in hook
+    body = {
+        "dir": "billing-api",
+        "branch": "feature/abc-12-thing",
+        "session_id": "s1",
+        "event": "UserPromptSubmit",
+    }
+    assert board.post("/api/activity", json=body).status_code == 401
+    auth = {"authorization": f"Bearer {token}"}
+    assert board.post("/api/activity", json=body, headers=auth).json() == {
+        "recorded": True,
+        "matched": True,
+    }
+    assert board.post("/api/activity", json={**body, "event": "x"}, headers=auth).status_code == 400
+    board.post("/api/activity", json={**body, "dir": "docs", "session_id": "s2"}, headers=auth)
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    base = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        db.query(ActivityEvent).delete()
+        for minutes, kind in ((0, "prompt"), (10, "stop"), (15, "prompt"), (45, "stop")):
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-12-x",
+                session_id="s1",
+                event=kind,
+                at=base + timedelta(minutes=minutes),
+            )
+        timetrack.record(
+            db, dir="docs", branch="", session_id="s2", event="prompt", at=base + timedelta(hours=2)
+        )
+        timetrack.add_entry(
+            db,
+            "billing-api",
+            base + timedelta(minutes=30),
+            base + timedelta(minutes=60),
+            note="sync",
+        )
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert [(r["kind"], r["minutes"]) for r in v["rows"]] == [("computed", 30), ("entry", 30)]
+        assert v["rows"][0]["tracker_id"] == "ABC-12" and v["unassigned"] == {"docs": 1}
+        assert v["minutes"] == 60
+    page = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    assert "ABC-12" in page and "Not in Toggl yet" in page and "docs" in page and "Correct" in page
+    with session() as db:
+        out = timetrack.for_session(timetrack.day(db, "Acme Robotics", d))
+        assert out["rows"][0]["ticket"] == "ABC-12" and out["already_entered"] is None
+        timetrack.mark_entered(db, "Acme Robotics", d, source="mcp")
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["toggl"]["changed"] is False
+        timetrack.add_entry(db, "billing-api", base + timedelta(hours=3), base + timedelta(hours=4))
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["toggl"]["changed"] is True
+        w = timetrack.week(db, "Acme Robotics", d)
+        assert any(x["toggl"] for x in w["days"]) and w["minutes"] == 120
+    week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
+    assert "changed since entered" in week
+    r = board.post(
+        "/time/assign",
+        data={"dir": "docs", "project": "billing-api", "day": d.isoformat(), "client": "x"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    with session() as db:
+        assert service.find(db, "billing-api").dirs == ["billing-api", "docs"]
+        assert timetrack.day(db, "Acme Robotics", d)["unassigned"] == {}
+
+
+def test_the_toggl_flow_can_be_switched_off(s, monkeypatch, board):
+    monkeypatch.setattr(s, "toggl", False)
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(hours=1))
+    with session() as db, pytest.raises(service.WriteRefused, match="switched off"):
+        timetrack.mark_entered(db, "Acme Robotics", d, source="mcp")
+    assert "Toggl" not in board.get(f"/time/{d.isoformat()}").text
+
+
+def test_the_importer_fills_in_history_and_record_time_waits_to_be_kept(s, board, token):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=10)
+
+    def iso(minutes):
+        return (t0 + timedelta(minutes=minutes)).astimezone(UTC).isoformat()
+
+    ev = {"dir": "billing-api", "branch": "feature/abc-3-x", "session_id": "old"}
+    batch = {
+        "events": [
+            {**ev, "event": "prompt", "at": iso(0)},
+            {**ev, "event": "stop", "at": iso(25)},
+            {**ev, "event": "prompt", "at": (datetime.now(UTC) + timedelta(days=1)).isoformat()},
+            {**ev, "event": "prompt", "at": "not a time"},
+        ]
+    }
+    auth = {"authorization": f"Bearer {token}"}
+    assert board.post("/api/activity/batch", json=batch).status_code == 401
+    assert board.post("/api/activity/batch", json=batch, headers=auth).json() == {
+        "added": 2,
+        "skipped": 2,
+    }
+    assert board.post("/api/activity/batch", json=batch, headers=auth).json() == {
+        "added": 0,
+        "skipped": 4,
+    }
+    script = board.get("/api/time/import.py").text
+    assert "/api/activity/batch" in script and token not in script
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert [(r["tracker_id"], r["minutes"]) for r in v["rows"]] == [("ABC-3", 30)]
+        assert v["imported"] == 2
+        p = timetrack.propose(
+            db, "billing-api", t0 + timedelta(hours=2), t0 + timedelta(hours=3), note="call"
+        )
+        db.flush()
+        pid = p.id
+        with pytest.raises(service.WriteRefused, match="future"):
+            timetrack.propose(
+                db, "billing-api", datetime.now(UTC), datetime.now(UTC) + timedelta(hours=1)
+            )
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 30 and [x.id for x in v["proposals"]] == [pid], "not counted yet"
+    assert "Proposed by a session" in board.get(f"/time/{d.isoformat()}").text
+    board.post(f"/time/entries/{pid}/keep", data={"keep": "yes", "client": "Acme Robotics"})
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 90 and v["proposals"] == []
+
+
+def test_unbillable_time_cuts_what_it_overlaps(s, board):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(hours=1), "ABC-1")
+        timetrack.exclude(
+            db,
+            "Acme Robotics",
+            t0 + timedelta(minutes=20),
+            t0 + timedelta(minutes=30),
+            "laptop update",
+        )
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 45 and len(v["excluded"]) == 1, "the exclusion cuts it; 50 -> 45"
+    assert "Not billable" in board.get(f"/time/{d.isoformat()}").text
+
+
+def test_overlapping_hand_entries_count_each_minute_once(s):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+
+    def at(h, m):
+        return datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h, minute=m)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+    for note in ("call", "meeting", "meeting again"):
+        with session() as db:
+            timetrack.add_entry(db, "billing-api", at(14, 30), at(15, 20), note=note)
+    with session() as db:
+        timetrack.add_entry(db, "billing-api", at(14, 5), at(15, 50), note="the whole meeting")
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 105 and [r["note"] for r in v["rows"]] == ["the whole meeting"]
+    with session() as db:  # a later, shorter correction inside it splits the earlier one
+        timetrack.add_entry(db, "billing-api", at(14, 40), at(14, 50), "ABC-1", note="side task")
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 105
+        assert [(r["start"].astimezone(tz).strftime("%H:%M"), r["note"]) for r in v["rows"]] == [
+            ("14:00", "the whole meeting"),
+            ("14:45", "side task"),
+            ("15:00", "the whole meeting"),
+        ]
+
+
+def test_a_session_can_remove_a_correction_or_drop_a_proposal(s):
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        e = timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=30), note="meeting")
+        p = timetrack.propose(db, "billing-api", t0, t0 + timedelta(minutes=10), note="call")
+        db.flush()
+        eid, pid = e.id, p.id
+    with session() as db:
+        out = timetrack.for_session(timetrack.day(db, "Acme Robotics", d))
+        assert [r["id"] for r in out["rows"]] == [eid]
+        assert [x["id"] for x in out["proposals"]] == [pid]
+        timetrack.remove(db, pid, source="mcp")
+        timetrack.remove(db, eid, source="mcp")
+        with pytest.raises(service.WriteRefused, match="No time entry"):
+            timetrack.remove(db, 999, source="mcp")
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 0 and v["proposals"] == []
+
+
+def test_times_are_stored_and_read_back_as_utc(s):
+    tz = ZoneInfo(s.timezone)
+    local = datetime.now(tz).replace(hour=9, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    with session() as db:
+        service.add_project(db, "billing-api")
+        e = timetrack.add_entry(db, "billing-api", local, local + timedelta(minutes=30))
+        db.flush()
+        eid = e.id
+    with session() as db:
+        from ledger.models import TimeEntry
+
+        back = db.get(TimeEntry, eid)
+        assert back.start.tzinfo is not None and back.start.utcoffset() == timedelta(0)
+        assert back.start == local
+
+
+def test_the_rounding_step_is_a_setting(s, monkeypatch):
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=20))
+    monkeypatch.setattr(s, "round_minutes", 6)
+    monkeypatch.setattr(s, "join_gap_minutes", 6)
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["minutes"] == 18
+
+
+def test_the_today_view_shows_now_next_time_and_what_needs_you(s, board):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=0, minute=5)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "data-pipeline", client="Globex")
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-1",
+            state="in progress",
+            source="x",
+            title="Install packages",
+        )
+        work.record(db, "data-pipeline", tracker_id="GLX-9", state="blocked", source="x")
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=45), "ABC-1")
+    page = board.get("/?client=Acme Robotics").text
+    assert "Install packages" in page and "45m" in page and "Today so far" in page
+    assert "Next" in page and "location.reload()" in page and "GLX-9" not in page
+    globex = board.get("/?client=globex").text
+    assert "GLX-9" in globex and "ABC-1" not in globex and "GLX-9 is blocked." in globex
+
+
+def test_now_shows_what_was_last_worked_on_and_says_just_started(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-4",
+            state="in progress",
+            source="x",
+            title="Webhook retries",
+        )
+        timetrack.record(
+            db,
+            dir="billing-api",
+            branch="feature/abc-4-x",
+            session_id="s",
+            event="prompt",
+            at=datetime.now(UTC) - timedelta(days=2),
+        )
+    page = board.get("/").text
+    assert "Last worked on" in page and "Webhook retries" in page
+    with session() as db:
+        timetrack.record(
+            db, dir="billing-api", branch="feature/abc-4-x", session_id="s", event="prompt"
+        )
+    page = board.get("/").text
+    assert "just started" in page and "0m on it today" not in page
+
+
+def test_the_hourly_event_cap_holds(s, monkeypatch):
+    monkeypatch.setattr(s, "events_per_hour", 1)
+    with session() as db:
+        timetrack.record(db, dir="x", branch="", session_id="s", event="prompt")
+    with session() as db, pytest.raises(service.WriteRefused, match="Too many"):
+        timetrack.record(db, dir="x", branch="", session_id="s", event="stop")
+
+
+def test_possible_time_and_settling_a_day_before_it_is_entered(s, board):
+    """Quick prompts with long gaps (Monday morning) become possible time to keep or drop; time
+    without a ticket says which branch it came from; a day isn't marked entered until it's
+    settled, unless the user says to enter it as it is."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+
+    def at(h, m):
+        return datetime(d.year, d.month, d.day, h, m, tzinfo=tz)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        for h, m in [(10, 38), (11, 5), (11, 48), (12, 10), (12, 13)]:
+            for ev, dt in (("prompt", at(h, m)), ("stop", at(h, m) + timedelta(seconds=50))):
+                timetrack.record(
+                    db,
+                    dir="billing-api",
+                    branch="feature/abc-12-x",
+                    session_id="s1",
+                    event=ev,
+                    at=dt,
+                )
+        # An evening on `dev`: counted, but without a ticket.
+        for i in range(0, 60, 5):
+            for ev, dt in (("prompt", at(18, i)), ("stop", at(18, i) + timedelta(minutes=4))):
+                timetrack.record(
+                    db, dir="billing-api", branch="dev", session_id="s2", event=ev, at=dt
+                )
+        view = timetrack.day(db, "Acme Robotics", d)
+        assert [(p["start"], p["end"], p["tracker_id"]) for p in view["possible"]] == [
+            (at(10, 30), at(12, 15), "ABC-12")
+        ]
+        untagged = [r for r in view["rows"] if not r["tracker_id"]]
+        assert untagged and untagged[0]["branch"] == "dev"
+        out = timetrack.for_session(view)
+        assert out["to_settle"] == {"possible": 1, "without_ticket": 1, "proposals": 0}
+        assert out["without_ticket"][0]["branch"] == "dev"
+        with pytest.raises(service.WriteRefused, match="1 possible, 1 without ticket"):
+            timetrack.mark_entered(db, "Acme Robotics", d, source="mcp")
+        pid = view["possible"][0]["id"]
+
+    page = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    assert "Possible time" in page and "5 prompts" in page and "<code>dev</code>" in page
+    r = board.post(
+        f"/time/{d.isoformat()}/possible",
+        data={"client": "Acme Robotics", "id": pid, "action": "keep", "tracker_id": ""},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    with session() as db:
+        view = timetrack.day(db, "Acme Robotics", d)
+        assert not view["possible"]
+        kept = [r for r in view["rows"] if r["kind"] == "entry"]
+        assert kept and kept[0]["tracker_id"] == "ABC-12" and kept[0]["minutes"] == 105
+        # Entered as it is, when the user says so: the untagged evening is still there.
+        with pytest.raises(service.WriteRefused, match="without ticket"):
+            timetrack.mark_entered(db, "Acme Robotics", d, source="mcp")
+        assert timetrack.mark_entered(db, "Acme Robotics", d, source="mcp", settled=True)
+
+
+def test_dropped_possible_time_stays_dropped(s):
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        for m in (0, 25, 50):
+            t = datetime(d.year, d.month, d.day, 9, m, tzinfo=tz)
+            timetrack.record(db, dir="billing-api", branch="", session_id="s", event="prompt", at=t)
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="",
+                session_id="s",
+                event="stop",
+                at=t + timedelta(seconds=40),
+            )
+        (p,) = timetrack.day(db, "Acme Robotics", d)["possible"]
+        assert timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=False) == "dropped"
+        assert timetrack.day(db, "Acme Robotics", d)["possible"] == []
+        with pytest.raises(service.WriteRefused, match="isn't there any more"):
+            timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=True)
+
+
+def test_adding_a_project_claims_time_already_in_its_folders(s):
+    """Sessions ran before the project existed: their time waited under "folders not matched".
+    Adding the project (or its folder) moves that time to it, with no Assign click."""
+    t = datetime.now(UTC) - timedelta(hours=2)
+    with session() as db:
+        timetrack.record(db, dir="billing-api", branch="", session_id="s", event="prompt", at=t)
+        timetrack.record(db, dir="tools", branch="", session_id="s2", event="prompt", at=t)
+        p = service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.flush()
+        assert {e.dir: e.project_id for e in db.query(ActivityEvent)} == {
+            "billing-api": p.id,
+            "tools": None,
+        }
+        service.update_project(db, "billing-api", source="board", dirs=["billing-api", "tools"])
+        db.flush()
+        assert {e.project_id for e in db.query(ActivityEvent)} == {p.id}
+
+
+def test_rounding_edges_are_not_possible_time_and_untagged_totals_say_what_they_are(s):
+    """A long session that starts at 9:10 bills from 9:15; the 9:00-9:15 edge isn't uncounted
+    work. And a no-ticket total names each part: a meeting's note and the branch."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+
+    def at(h, m):
+        return datetime(d.year, d.month, d.day, h, m, tzinfo=tz)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        for i in range(0, 150, 9):
+            t = at(9, 10) + timedelta(minutes=i)
+            for ev, dt in (("prompt", t), ("stop", t + timedelta(minutes=4))):
+                timetrack.record(
+                    db,
+                    dir="billing-api",
+                    branch="feature/abc-12-x",
+                    session_id="s",
+                    event=ev,
+                    at=dt,
+                )
+        for i in range(0, 40, 9):
+            t = at(18, 0) + timedelta(minutes=i)
+            for ev, dt in (("prompt", t), ("stop", t + timedelta(minutes=4))):
+                timetrack.record(
+                    db, dir="billing-api", branch="dev", session_id="s2", event=ev, at=dt
+                )
+        timetrack.add_entry(db, "billing-api", at(12, 30), at(13, 0), note="Planning call")
+        view = timetrack.day(db, "Acme Robotics", d)
+        assert view["possible"] == []
+        assert view["untracked"]["billing-api"] == "Planning call, on dev"

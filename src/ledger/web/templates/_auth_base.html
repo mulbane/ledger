@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ title }}{% endblock %}</title>
+<style>
+  :root { --bg:#f4f5f3; --panel:#fff; --fg:#1b211e; --muted:#5f6a64; --line:#dce1dc; --accent:#2c6e5a;
+          --accent-fg:#fff; --bad:#b23a2f; --sans:-apple-system,"Segoe UI",system-ui,Roboto,sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121614; --panel:#1b211e; --fg:#e5eae7; --muted:#98a49d;
+          --line:#2b332f; --accent:#6cc4a8; --accent-fg:#0f1a16; --bad:#ef8378; color-scheme:dark; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 var(--sans); }
+  main { max-width:380px; margin:12vh auto; padding:0 16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:22px; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  p { color:var(--muted); margin:0 0 16px; }
+  label { display:grid; gap:4px; font-size:13px; color:var(--muted); margin-bottom:12px; }
+  input { font:14px var(--sans); color:var(--fg); background:var(--bg); border:1px solid var(--line);
+          border-radius:7px; padding:8px; width:100%; }
+  button { font:600 14px var(--sans); padding:8px 14px; border-radius:7px; border:1px solid var(--accent);
+           background:var(--accent); color:var(--accent-fg); cursor:pointer; width:100%; }
+  .err { color:var(--bad); }
+  .btn { display:block; text-align:center; text-decoration:none; font:600 14px var(--sans); padding:8px 14px;
+         border-radius:7px; background:var(--accent); color:var(--accent-fg); }
+  button.secondary { background:none; color:var(--fg); border-color:var(--line); }
+  .or { text-align:center; font-size:13px; margin:14px 0; }
+  code { font:13px ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body><main><div class="card">{% block body %}{% endblock %}</div></main></body>
+</html>

@@ -1,0 +1,17 @@
+## Work ledger
+
+This project's work is tracked in Ledger (the `ledger` MCP server in ~/.codex/config.toml). It keeps references only: ticket
+ids, states and short next steps. The ticket's detail stays in the tracker.
+
+- At the start of a session: call `list_projects`, then `project_brief` for this project. Follow
+  its standing rules, and post or settle any `unposted_decisions` first.
+- After each piece of progress, and before the session ends: call `record_handoff` with the
+  ticket id, its state (todo, started, in progress, blocked, in review, done), an `update` (one
+  plain sentence: what changed and why it matters, as you'd say it at standup) and the ticket's
+  real `next_step`. Pass `title` (the tracker's short title) the first time you record a ticket.
+- When I decide something that has to go on the tracker: `record_decision` in that same turn,
+  then `mark_posted` once it's posted.
+- A question I should take into a conversation: `record_question`, with who to ask as a role.
+- Standup: call `standup` with the client, write it from the facts and the tracker, show it to me,
+  and save it with `save_standup` only after I approve it.
+- Never put secrets, credentials, account numbers, people's names or code into Ledger.

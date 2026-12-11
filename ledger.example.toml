@@ -1,0 +1,71 @@
+# Ledger settings. Copy to ledger.toml (read from the working directory) or point LEDGER_CONFIG
+# at it. Every option can also be set as an environment variable: LEDGER_<NAME IN CAPITALS>,
+# for example LEDGER_IDLE_MINUTES=25. The environment wins over this file. Lists and tables in
+# the environment are JSON, e.g. LEDGER_STANDUP_WEEKDAYS='["mon","tue","wed","thu","fri"]'.
+#
+# Every line below is commented out and shows the default.
+
+# ---- the instance -------------------------------------------------------------------------
+# title = "Ledger"                       # the name on the board
+# board_url = "http://localhost:8000"    # the board's public URL (sign-in redirects, the hook)
+# host = "127.0.0.1"                     # address `ledger serve` listens on (Docker: 0.0.0.0)
+# port = 8000
+# trusted_proxies = "127.0.0.1"         # proxies whose X-Forwarded-For is believed (comma-separated, or *)
+# serve_mcp = true                       # serve MCP at /mcp from `ledger serve`
+# timezone = "UTC"                       # days, standups and times on the board
+
+# ---- storage ------------------------------------------------------------------------------
+# database_url = "sqlite:///./ledger.db" # or postgresql+psycopg://user:password@host:5432/ledger
+#                                         # or mysql+pymysql://user:password@host:3306/ledger (MariaDB)
+# auto_migrate = true                    # apply migrations when `ledger serve` starts
+
+# ---- access -------------------------------------------------------------------------------
+# auth_mode = "local"                    # local | oidc | none (none: localhost only)
+# session_hours = 12                     # how long a board sign-in lasts
+# session_secret = ""                    # signs session cookies; empty: generated and stored
+# login_attempts = 5                     # failed sign-ins per address before a wait
+# api_token = ""                         # bootstrap API token; prefer `ledger token new`
+# oidc_issuer = ""                       # e.g. https://id.example.com/realms/main
+# oidc_client_id = ""
+# oidc_client_secret = ""
+# oidc_scopes = "openid profile email"   # add "groups" if your provider only sends groups on request
+# oidc_group = ""                        # only members of this group may sign in; empty: anyone
+# oidc_groups_claim = "groups"           # the ID-token claim that lists groups
+# writes_per_hour = 30                   # cap on writes (handoffs, decisions, ...) per hour
+# events_per_hour = 2000                 # cap on live activity events per hour
+
+# ---- tickets and text ---------------------------------------------------------------------
+# tracker_id_pattern = '^[A-Z][A-Z0-9]{1,9}-\d{1,6}$'
+# task_states = ["todo", "started", "in progress", "blocked", "in review", "done"]
+# next_step_max = 140
+# update_max = 200                       # a handoff's one-sentence update
+# decision_max = 140
+# question_max = 300
+# title_max = 80
+# standup_part_max = 2000
+# references_only = true                 # handoffs carry a ticket, a state and a next step only
+# free_text_allowed = ["standup_notes", "decisions", "questions", "updates"]  # add "handoff_notes" to allow
+#                                          # done/remaining on handoffs while references_only is on
+# backfill_days = 60                     # how far back handoffs and imported activity may go
+#
+# Extra patterns refused in any stored text, as label = regular expression:
+# [sensitive_patterns]
+# "an internal hostname" = '\b[a-z0-9-]+\.corp\.example\b'
+
+# ---- time ---------------------------------------------------------------------------------
+# idle_minutes = 20                      # a gap longer than this after a reply ends a block
+# round_minutes = 15                     # billable time is in steps of this many minutes
+# drop_under_half = true                 # under half a step is dropped (false: billed as a step)
+# join_gap_minutes = 15                  # stretches of the same ticket closer than this join
+# possible_gap_minutes = 60              # quick prompts this close together: possible time; 0: off
+# toggl = false                          # the "entered into Toggl" flow
+# client_token_file = ""                 # where Claude Code's hook reads its token; empty:
+#                                          # $CLAUDE_CONFIG_DIR/ledger-token, else ~/.ledger-token
+
+# ---- standups -----------------------------------------------------------------------------
+# standup_cutoff = "10:30"               # the draft is saved as the day's notes at this time
+# standup_weekdays = ["mon", "tue", "wed", "thu", "fri"]
+# standup_wins = 3
+# standup_yesterday = 3
+# standup_today = 3
+# title_words = 7                        # titles are shortened to this many words when spoken

@@ -1,0 +1,197 @@
+"""Shared reads and writes: projects, the write cap, the write log, and the text checks.
+
+Who may change what is enforced here. Sessions (MCP) can record where tickets stand and set a
+project's next step; adding projects and changing their client, folders, priority, status and
+rules is the owner's, through the CLI or the board.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import Project, WriteLog
+from .rules import sensitive
+
+#: Writes from these sources are sessions, never the owner.
+AGENT_SOURCES = {"claude-code", "codex", "mcp"}
+OWNER_ONLY_FIELDS = {"status", "priority", "rules", "client", "dirs"}
+STATUSES = ("active", "parked")
+
+
+class WriteRefused(Exception):
+    pass
+
+
+# ---- text ---------------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=8)
+def _extra_patterns(items: tuple[tuple[str, str], ...]) -> tuple[tuple[str, re.Pattern], ...]:
+    return tuple((label, re.compile(rx)) for label, rx in items)
+
+
+def check_text(field: str, text: str | None, *, limit: int | None = None) -> None:
+    """Refuse text that looks like a secret (naming the rule, never the text) or is too long."""
+    extra = _extra_patterns(tuple(sorted(settings().sensitive_patterns.items())))
+    rule = sensitive(text, extra)
+    if rule:
+        raise WriteRefused(f"{field} looks like it contains {rule}; nothing was saved.")
+    if limit and text and len(text) > limit:
+        raise WriteRefused(f"{field} is {len(text)} characters; the limit is {limit}.")
+
+
+def tracker_id(value: str | None, *, required: bool = True) -> str | None:
+    tid = (value or "").strip().upper()
+    if not tid:
+        if required:
+            raise WriteRefused("tracker_id must be a ticket like ABC-123.")
+        return None
+    if not re.match(settings().tracker_id_pattern, tid):
+        raise WriteRefused("tracker_id must be a ticket like ABC-123.")
+    return tid
+
+
+def state(value: str) -> str:
+    s = (value or "").strip().lower()
+    if s not in settings().task_states:
+        raise WriteRefused(f"state must be one of: {', '.join(settings().task_states)}.")
+    return s
+
+
+def free_text(kind: str, what: str) -> None:
+    if not settings().free_text(kind):
+        raise WriteRefused(
+            f"This instance keeps references only: {what} can't be recorded "
+            f"(add {kind!r} to free_text_allowed to allow it)."
+        )
+
+
+# ---- projects -----------------------------------------------------------------------------
+
+
+def projects(db: Session) -> list[Project]:
+    return list(db.scalars(select(Project).order_by(Project.priority, Project.name)))
+
+
+def find(db: Session, name: str) -> Project:
+    key = (name or "").strip().lower()
+    p = db.scalar(select(Project).where(func.lower(Project.name) == key)) if key else None
+    if p is None:
+        raise LookupError(f"No project named {name!r}.")
+    return p
+
+
+def client_name(db: Session, client: str) -> str:
+    """The client as the owner spelled it on the projects."""
+    for p in projects(db):
+        if (p.client or "").lower() == (client or "").strip().lower():
+            return p.client
+    raise LookupError(f"No projects for client {client!r}.")
+
+
+def add_project(
+    db: Session,
+    name: str,
+    *,
+    client: str | None = None,
+    dirs: list[str] | None = None,
+    priority: int = 3,
+    next_step: str | None = None,
+    source: str = "cli",
+) -> Project:
+    """A project exists because the owner added it. Nothing reads a code host."""
+    if source in AGENT_SOURCES:
+        raise WriteRefused("Only the owner adds projects.")
+    name = (name or "").strip()
+    if not name or "/" in name:
+        raise WriteRefused("A project here is a name, not owner/repo.")
+    for field, text in (("name", name), ("client", client), ("next_step", next_step)):
+        if text:
+            check_text(field, text, limit=settings().next_step_max if field == "next_step" else 100)
+    for d in dirs or []:
+        check_text("dirs", d, limit=200)
+    if not 1 <= int(priority) <= 5:
+        raise WriteRefused("Priority is 1 (highest) to 5.")
+    if db.scalar(select(Project.id).where(func.lower(Project.name) == name.lower())):
+        raise WriteRefused(f"{name} is already a project.")
+    p = Project(
+        name=name,
+        client=(client or "").strip() or None,
+        dirs=[d.strip() for d in dirs or [] if d.strip()] or None,
+        priority=int(priority),
+        status="active",
+        next_step=(next_step or "").strip() or None,
+        next_step_set_at=datetime.now(UTC) if next_step else None,
+    )
+    db.add(p)
+    db.flush()
+    claim_folders(db, p)
+    log(db, source, "add", name, f"client={p.client} dirs={p.dirs}")
+    return p
+
+
+def claim_folders(db: Session, p: Project) -> int:
+    """Activity already recorded in this project's folders, that matched no project then (the
+    project didn't exist yet, or didn't list the folder), moves to it."""
+    from sqlalchemy import update
+
+    from .models import ActivityEvent
+
+    if not p.dirs:
+        return 0
+    r = db.execute(
+        update(ActivityEvent)
+        .where(ActivityEvent.project_id.is_(None), ActivityEvent.dir.in_(p.dirs))
+        .values(project_id=p.id)
+    )
+    return r.rowcount or 0
+
+
+def update_project(db: Session, name: str, *, source: str, **fields) -> Project:
+    check_cap(db)
+    p = find(db, name)
+    bad = set(fields) - ({"next_step"} | OWNER_ONLY_FIELDS)
+    if bad:
+        raise WriteRefused(f"Unknown field(s): {', '.join(sorted(bad))}.")
+    if source in AGENT_SOURCES and set(fields) & OWNER_ONLY_FIELDS:
+        raise WriteRefused(
+            "Sessions can set the next step and record handoffs; client, folders, status, "
+            "priority and rules are the owner's to change."
+        )
+    if "status" in fields and fields["status"] not in STATUSES:
+        raise WriteRefused(f"Status must be one of: {', '.join(STATUSES)}.")
+    if "priority" in fields and not 1 <= int(fields["priority"]) <= 5:
+        raise WriteRefused("Priority is 1 (highest) to 5.")
+    for k, v in fields.items():
+        for text in v if isinstance(v, list) else [v]:
+            if isinstance(text, str):
+                check_text(k, text, limit=settings().next_step_max if k == "next_step" else None)
+    for k, v in fields.items():
+        setattr(p, k, v)
+    if fields.get("dirs"):
+        claim_folders(db, p)
+    if "next_step" in fields:
+        p.next_step_set_at = datetime.now(UTC)
+    log(db, source, "update", p.name, ", ".join(sorted(fields)))
+    return p
+
+
+# ---- the write cap and log ------------------------------------------------------------------
+
+
+def check_cap(db: Session) -> None:
+    since = datetime.now(UTC) - timedelta(hours=1)
+    n = db.scalar(select(func.count()).select_from(WriteLog).where(WriteLog.at >= since))
+    cap = settings().writes_per_hour
+    if n >= cap:
+        raise WriteRefused(f"Write cap reached ({cap}/hour). Try later.")
+
+
+def log(db: Session, source: str, action: str, project: str | None, detail: str) -> None:
+    db.add(WriteLog(source=source[:50], action=action, project=project, detail=detail[:2000]))

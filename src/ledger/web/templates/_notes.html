@@ -1,0 +1,6 @@
+{# One day's standup notes, with Copy. `n`: a StandupNote. #}
+<div class="notes">
+  <div class="text">{% for title, text, cls in (("Wins", n.wins, "wins"), ("Yesterday", n.yesterday, ""), ("Today", n.today, ""), ("Blockers", n.blockers, ""), ("If asked", n.details, "")) %}{% if text %}<div class="{{ cls }}"><h3>{{ title }}</h3><pre>{{ text }}</pre></div>{% endif %}{% endfor %}</div>
+  <div class="actions" style="margin-top:12px"><button type="button" onclick="navigator.clipboard.writeText(this.closest('.notes').querySelector('.text').innerText).then(()=>{this.textContent='Copied'})">Copy</button>
+  <span class="why">Saved {{ n.saved_at|when }}</span></div>
+</div>

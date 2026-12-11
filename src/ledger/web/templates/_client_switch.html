@@ -1,0 +1,2 @@
+{# The client this page is about. A switch only when there's more than one. #}
+{% if client %}<div class="clients">{% if client_names|length > 1 %}{% for c in client_names %}<a class="client {{ 'on' if c == client }}" href="?client={{ c|urlencode }}">{{ c }}</a>{% endfor %}{% else %}<span class="client on">{{ client }}</span>{% endif %}</div>{% endif %}

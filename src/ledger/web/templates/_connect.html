@@ -1,0 +1,30 @@
+{# Connect a coding tool: a token for this machine and one command that sets it up. #}
+{% if command %}
+<section class="card" id="connect">
+  <h2>Run this on the machine</h2>
+  <p class="why">It holds a new token, <strong>{{ name }}</strong>, shown only now. Anyone with this command can use Ledger as you: run it, then close this page. Revoke the token under <a href="#tokens">API tokens</a> below if it's ever exposed.</p>
+  <div class="copyline"><code id="cmd">{{ command }}</code><button type="button" class="primary" data-copy="cmd">Copy</button></div>
+  {% if tool == "claude-code" %}
+  <p class="why">It registers the <code>ledger</code> MCP server (user scope), installs the time hook and history importer in <code>~/.claude/hooks/</code> (or <code>$CLAUDE_CONFIG_DIR/hooks/</code>), writes the token file (mode 600), and adds the hook to Claude Code's <code>settings.json</code>, keeping every hook already there. It prints each change and is safe to run again. It needs <code>claude</code> and <code>python3</code>.</p>
+  <p class="why">Then paste the <a href="/connect/CLAUDE.md.snippet">CLAUDE.md snippet</a> (the script prints it too) into your project's <code>CLAUDE.md</code>.</p>
+  {% else %}
+  <p class="why">It adds <code>[mcp_servers.ledger]</code> to <code>~/.codex/config.toml</code>, keeping every other entry, installs the time hook and history importer in <code>~/.codex/hooks/</code> (or <code>$CODEX_HOME/hooks/</code>), writes the token to Codex's own file, <code>~/.codex/ledger-token</code> (mode 600), adds the hook to Codex's <code>hooks.json</code>, keeping every hook already there, and prints the line that exports <code>LEDGER_TOKEN</code> for Codex. It prints each change and is safe to run again. It needs <code>python3</code> 3.11 or later.</p>
+  <p class="why">Then open Codex and type <code>/hooks</code> to trust Ledger's hooks; time tracking starts after that. And paste the <a href="/connect/AGENTS.md.snippet">AGENTS.md snippet</a> (the script prints it too) into your project's <code>AGENTS.md</code>.</p>
+  {% endif %}
+  <p class="why">Next: <a href="/projects#add">add a project</a>, with the repo folder names its sessions run in.</p>
+</section>
+{% endif %}
+<section class="card"{% if not command %} id="connect"{% endif %}>
+  <h2>{% if command %}Connect another machine{% else %}Connect Claude Code or Codex{% endif %}</h2>
+  <p class="why">Sets up a machine to use this board: pick the tool, then run the one command it gives you on that machine.</p>
+  <form method="post" action="/connect" class="stack" id="connect-form">
+    <div class="tools">{% for key, label in tools.items() %}
+      <label class="tool"><input type="radio" name="tool" value="{{ key }}" data-label="{{ label }}" {{ "checked" if key == tool }}> {{ label }}</label>
+    {% endfor %}</div>
+    <label for="c-name">Token name</label>
+    <input id="c-name" name="name" maxlength="100" value="{{ tools[tool] }} on {{ machine }}">
+    <span class="why">Named after the tool and the machine, so you can tell tokens apart under API tokens below.</span>
+    <button type="submit" class="primary">Create token and show the command</button>
+  </form>
+  {% if here != board_url %}<p class="why">The command uses <code>board_url</code>, <code>{{ board_url }}</code>, but you opened the board at <code>{{ here }}</code>. If the machine can't reach <code>{{ board_url }}</code>, set <code>LEDGER_BOARD_URL</code> to the address it can reach and restart Ledger first (see <a href="https://github.com/mulbane/ledger/blob/main/docs/connecting.md">connecting</a>).</p>{% endif %}
+</section>

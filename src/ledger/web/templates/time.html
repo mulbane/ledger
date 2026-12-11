@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{# One day's time for a client. Computed from session activity by fixed rules; anything entered
+   here wins where it overlaps. #}
+{% block style %}
+  .time-row { display:grid; grid-template-columns:120px minmax(0,1fr) 70px auto; gap:12px; align-items:center; padding:9px 0; border-top:1px solid var(--line); }
+  .time-row:first-child { border-top:0; }
+  .time-row .when { font-family:var(--mono); font-size:13px; }
+  .time-row .dur { text-align:right; font-weight:600; }
+  .kind { font-size:11px; color:var(--muted); }
+  form.inline input, form.inline select { min-width:0; }
+  @media (max-width:560px) { .time-row { grid-template-columns:minmax(0,1fr) auto; } .time-row .when { grid-column:1 / -1; } }
+{% endblock %}
+{% block scripts %}<script>
+function correct(d) {  // values arrive as data attributes: any name is safe
+  const f = document.getElementById("entry");
+  f.start.value = d.start; f.end.value = d.end; f.project.value = d.project; f.tracker_id.value = d.ticket;
+  f.scrollIntoView({behavior: "smooth", block: "center"}); f.start.focus();
+}
+</script>{% endblock %}
+{% macro hm(m) %}{{ (m // 60)|int }}h {{ "%02d"|format((m % 60)|int) }}m{% endmacro %}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}
+  <h1>{{ v.day.strftime("%A, %B %-d") }}</h1>
+  <p class="sub"><a href="/time/{{ prev }}?client={{ client|urlencode }}">← {{ prev.strftime("%a") }}</a> · {{ hm(v.minutes) }} billable, in {{ settings().round_minutes }}-minute steps ({{ hm(v.exact_minutes) }} exact) · <a href="/time-week?of={{ v.day }}&client={{ client|urlencode }}"><strong>Week view</strong></a> · <a href="/time/{{ next }}?client={{ client|urlencode }}">{{ next.strftime("%a") }} →</a></p>
+</div>
+{% endblock %}
+{% block body %}
+{% if note %}<p class="card">{{ note }}</p>{% endif %}
+<div class="grid2">
+<div>
+{% if v.proposals %}<section class="card">
+  <h2>Proposed by a session</h2>
+  <p class="why">Time a session knew about but couldn't record. It counts only once you keep it.</p>
+  {% for p in v.proposals %}<div class="time-row">
+    <span class="when">{{ p.start|clock }}–{{ p.end|clock }}</span>
+    <span><strong>{{ p.project.name }}</strong>{% if p.tracker_id %} <span class="tid">{{ p.tracker_id }}</span>{% endif %}{% if p.note %} <span class="why">{{ p.note }}</span>{% endif %}</span>
+    <span class="dur">{{ hm((p.end - p.start).total_seconds() / 60) }}</span>
+    <span><form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="yes"><button type="submit" class="primary">Keep</button></form>
+      <form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="no"><button type="submit" class="quiet">Drop</button></form></span>
+  </div>{% endfor %}
+</section>{% endif %}
+{% if v.possible %}<section class="card">
+  <h2>Possible time</h2>
+  <p class="why">Quick prompts with long gaps between them, so little of it was counted. Were you working through it? Keep it (with another ticket if you like) or drop it.</p>
+  {% for p in v.possible %}<div class="time-row">
+    <span class="when">{{ p.start|clock }}–{{ p.end|clock }}</span>
+    <span>{% if p.tracker_id %}<span class="tid">{{ p.tracker_id }}</span>{% else %}<span class="why">No ticket</span>{% endif %} <span class="kind">{{ p.project }} · {{ p.prompts }} prompt{{ "s" if p.prompts != 1 }}</span></span>
+    <span class="dur">{{ hm(p.minutes) }}</span>
+    <span><form method="post" action="/time/{{ v.day }}/possible" style="display:inline-flex;gap:6px"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="id" value="{{ p.id }}"><input name="tracker_id" placeholder="{{ p.tracker_id or 'ticket' }}" size="8" aria-label="Ticket"><button type="submit" name="action" value="keep" class="primary">Keep</button><button type="submit" name="action" value="drop" class="small">Drop</button></form></span>
+  </div>{% endfor %}
+</section>{% endif %}
+<section class="card">
+  <div class="section-title"><h2>Time</h2>
+    <span class="why">{% if settings().toggl %}{% if v.toggl %}{% if v.toggl.changed %}<strong>Changed since it was entered in Toggl</strong> ({{ v.toggl.entered_at|when }}){% else %}In Toggl since {{ v.toggl.entered_at|when }}{% endif %}{% elif v.rows %}Not in Toggl yet{% endif %}{% endif %}</span></div>
+  {% for r in v.rows %}
+  <div class="time-row">
+    <span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span>
+    <span>{% if r.tracker_id %}<span class="tid">{{ r.tracker_id }}</span>{% if titles.get((r.project_id, r.tracker_id)) %} {{ titles.get((r.project_id, r.tracker_id)) }}{% endif %}{% elif not r.note %}<span class="why">No ticket{% if r.branch %} · on {% if r.branch == "another branch" %}a branch without one{% else %}<code>{{ r.branch }}</code>{% endif %}{% endif %}</span>{% endif %}{% if r.note %} <span class="why">{{ r.note }}</span>{% endif %}{% if (v.rows|map(attribute="project")|unique|list|length) > 1 %}<br><span class="kind">{{ r.project }}</span>{% endif %}
+      {% if r.kind == "entry" %}<br><span class="kind">entered by hand</span>{% endif %}</span>
+    <span class="dur">{{ hm(r.minutes) }}</span>
+    <span>{% if r.kind == "entry" %}<form method="post" action="/time/entries/{{ r.id }}/delete"><input type="hidden" name="client" value="{{ client }}"><button type="submit" class="small">Remove</button></form>{% else %}<button type="button" class="small" data-start="{{ r.start|hhmm }}" data-end="{{ r.end|hhmm }}" data-project="{{ r.project }}" data-ticket="{{ r.tracker_id or '' }}" onclick="correct(this.dataset)">Correct</button>{% endif %}</span>
+  </div>
+  {% else %}<p class="why">No time recorded this day.</p>{% endfor %}
+  {% if v.rows %}<div class="total"><span>Total</span><span>{{ hm(v.minutes) }}</span></div>{% endif %}
+</section>
+<section class="card">
+  <h2 id="add">Add or correct time</h2>
+  <p class="why">A meeting, or a correction: what you enter here replaces computed time wherever they overlap.</p>
+  <form method="post" action="/time/{{ v.day }}/entries" class="inline" id="entry">
+    <input type="hidden" name="client" value="{{ client }}">
+    <label>Start<input name="start" type="time" required></label>
+    <label>End<input name="end" type="time" required></label>
+    <label>Project<select name="project">{% for p in v.projects %}<option>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>Ticket<input name="tracker_id" placeholder="{{ example_ticket }}" size="9"></label>
+    <label>Note<input name="note" maxlength="140" placeholder="standup, sync…"></label>
+    <button type="submit" class="primary">Add</button>
+  </form>
+</section>
+</div>
+<div>
+<section class="card">
+  <h2>Totals</h2>
+  {% for (proj, tid), m in v.totals %}<div class="row"><span class="tid">{{ tid or "" }}</span><span>{% if tid %}{{ titles.get((name_to_id[proj], tid)) or "" }}{% else %}{{ v.untracked.get(proj) or "No ticket" }}{% endif %}{% if (v.rows|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ proj }}</span>{% endif %}</span><span class="meta"><strong>{{ hm(m) }}</strong></span></div>
+  {% else %}<p class="why">Nothing yet.</p>{% endfor %}
+  {% if v.totals %}<div class="total"><span>Total</span><span>{{ hm(v.minutes) }}</span></div>{% endif %}
+</section>
+{% if v.excluded %}<section class="card"><details>
+  <summary><strong>Not billable</strong> <span class="why">{{ v.excluded|length }} stretch{{ "es" if v.excluded|length != 1 }}</span></summary>
+  {% for x in v.excluded %}<div class="time-row"><span class="when">{{ x.start|clock }}–{{ x.end|clock }}</span><span class="why">{{ x.note }}</span><span class="dur">{{ hm((x.end - x.start).total_seconds() / 60) }}</span>
+    <span><form method="post" action="/time/entries/{{ x.id }}/delete"><input type="hidden" name="client" value="{{ client }}"><button type="submit" class="small">Remove</button></form></span></div>{% endfor %}
+</details></section>{% endif %}
+{% if v.unassigned %}<section class="card">
+  <h2>Folders not matched to a project</h2>
+  <p class="why">Time in these folders isn't counted until you say which project they belong to.</p>
+  {% for folder, n in v.unassigned.items() %}
+  <form method="post" action="/time/assign" class="inline" style="margin-top:8px">
+    <input type="hidden" name="dir" value="{{ folder }}"><input type="hidden" name="day" value="{{ v.day }}"><input type="hidden" name="client" value="{{ client }}">
+    <code>{{ folder }}</code> <span class="why">{{ n }} events</span>
+    <select name="project">{% for p in v.projects %}<option>{{ p.name }}</option>{% endfor %}</select>
+    <button type="submit">Assign</button>
+  </form>
+  {% endfor %}
+</section>{% endif %}
+</div>
+</div>
+{% endblock %}

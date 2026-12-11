@@ -1,0 +1,107 @@
+name: images
+
+# Images are built only after the full CI run passes:
+# - a tag vX.Y.Z (or vX.Y.Z-rcN) publishes ledger:X.Y.Z, plus :latest for a final release;
+# - a pull request from this repository labelled `image` publishes ledger:pr-<number>, to try a
+#   change before merging. Other pull requests only run the tests (ci.yml), not this.
+# Images go to the GitHub Container Registry. If the MIRROR_* secrets are set, every image is also
+# pushed to that registry; nothing about any mirror is written in this repository.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    # Pull requests build an image only when labelled `image`; ci.yml tests every one anyway.
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'image')
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      LEDGER_DENYLIST: ${{ secrets.LEDGER_DENYLIST }}
+
+  image:
+    needs: ci
+    # A pull request from a fork can't push images.
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'image'))
+    runs-on: ubuntu-latest
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+      DOCKER_BUILD_SUMMARY: "false"
+      MIRROR_REGISTRY: ${{ secrets.MIRROR_REGISTRY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the tags
+        id: tags
+        run: |
+          owner="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          names="ghcr.io/$owner/ledger"
+          if [ -n "$MIRROR_REGISTRY" ]; then names="$names $MIRROR_REGISTRY/ledger"; fi
+          if [ "${{ github.event_name }}" = "push" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            code="$(python3 -c 'import re;print(re.search(r"__version__ = \"(.+?)\"", open("src/ledger/__init__.py").read()).group(1))')"
+            if [ "${version%%-*}" != "$code" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME doesn't match the package version $code"; exit 1
+            fi
+            versions="$version"
+            case "$version" in *-*) ;; *) versions="$versions ${version%%.*} latest" ;; esac
+          else
+            versions="pr-${{ github.event.pull_request.number }}"
+          fi
+          tags=""
+          for n in $names; do for v in $versions; do tags="$tags,$n:$v"; done; done
+          echo "list=${tags#,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign in to the mirror
+        if: env.MIRROR_REGISTRY != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.MIRROR_REGISTRY }}
+          username: ${{ secrets.MIRROR_USERNAME }}
+          password: ${{ secrets.MIRROR_PASSWORD }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # No provenance or SBOM: the provenance record embeds the triggering GitHub event,
+          # including the pusher's email address.
+          provenance: false
+          sbom: false
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Ledger: a work ledger for your AI coding sessions
+            org.opencontainers.image.licenses=Apache-2.0
+
+  release:
+    needs: image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "${{ github.repository }}" --generate-notes $pre

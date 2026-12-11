@@ -1,0 +1,529 @@
+"""Projects, handoffs, decisions, questions and standups, against the test database."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from ledger import service, work
+from ledger.db import session
+from ledger.models import StandupNote
+
+
+def _tz(s):
+    return ZoneInfo(s.timezone)
+
+
+def test_a_project_is_added_by_name_with_its_client_and_folders():
+    with session() as db:
+        p = service.add_project(
+            db, "billing-api", client="Acme Robotics", dirs=["billing-api"], priority=1
+        )
+        assert p.client == "Acme Robotics" and p.dirs == ["billing-api"]
+        with pytest.raises(service.WriteRefused, match="Only the owner"):
+            service.add_project(db, "mobile-app", source="mcp")
+        with pytest.raises(service.WriteRefused, match="AWS access key"):
+            service.add_project(db, "other", client="AKIAABCDEFGHIJKLMNOP")
+        with pytest.raises(service.WriteRefused, match="not owner/repo"):
+            service.add_project(db, "acme/billing")
+        with pytest.raises(service.WriteRefused, match="already a project"):
+            service.add_project(db, "Billing-API")
+    with session() as db:
+        assert service.find(db, "BILLING-api").client == "Acme Robotics"
+
+
+def test_a_handoff_is_a_ticket_and_a_state_and_nothing_else():
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+    with session() as db:
+        work.record(db, "billing-api", tracker_id="abc-1", state="In Progress", source="mcp")
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-2",
+            state="blocked",
+            source="mcp",
+            next_step="Waiting on the reviewer",
+        )
+        work.record(db, "billing-api", tracker_id="ABC-3", state="started", source="mcp")
+        work.record(db, "billing-api", tracker_id="ABC-3", state="done", source="mcp")
+    with session() as db:
+        b = work.brief(db, "billing-api")
+        assert [i["tracker_id"] for i in b["open_items"]] == ["ABC-2", "ABC-1"]
+        assert b["client"] == "Acme Robotics" and b["next_step"] == "Waiting on the reviewer"
+        for prose in ({"done": "x"}, {"remaining": "z"}, {"decisions": "y"}, {"follow_up": "w"}):
+            with pytest.raises(service.WriteRefused, match="references only"):
+                work.record(
+                    db, "billing-api", tracker_id="ABC-4", state="started", source="mcp", **prose
+                )
+        with pytest.raises(service.WriteRefused, match="Unknown field"):
+            work.record(db, "billing-api", tracker_id="ABC-4", state="started", source="x", eta=1)
+        with pytest.raises(service.WriteRefused, match="ticket like ABC-123"):
+            work.record(db, "billing-api", tracker_id="fix the thing", state="started", source="x")
+        with pytest.raises(service.WriteRefused, match="state must be"):
+            work.record(db, "billing-api", tracker_id="ABC-4", state="paused", source="x")
+        with pytest.raises(service.WriteRefused, match="limit is 140"):
+            work.record(
+                db,
+                "billing-api",
+                tracker_id="ABC-4",
+                state="started",
+                source="x",
+                next_step="x" * 141,
+            )
+        with pytest.raises(service.WriteRefused, match="a token"):
+            service.update_project(db, "billing-api", source="mcp", next_step="use ghp_" + "a" * 36)
+        with pytest.raises(service.WriteRefused, match="owner's to change"):
+            service.update_project(db, "billing-api", source="mcp", priority=1)
+        nxt = work.whats_next(db)
+        assert nxt[0]["project"] == "billing-api" and nxt[0]["first"]["state"] == "blocked"
+
+
+def test_handoff_notes_only_when_the_instance_allows_them(s, monkeypatch):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+    monkeypatch.setattr(s, "references_only", False)
+    with session() as db:
+        h = work.record(
+            db, "billing-api", tracker_id="ABC-1", state="started", source="x", done="Wrote tests"
+        )
+        assert h.done == "Wrote tests"
+        with pytest.raises(service.WriteRefused, match="references only"):
+            work.record(
+                db, "billing-api", tracker_id="ABC-1", state="started", source="x", ref="abc"
+            )
+    monkeypatch.setattr(s, "references_only", True)
+    monkeypatch.setattr(s, "free_text_allowed", ["handoff_notes"])
+    with session() as db:
+        work.record(db, "billing-api", tracker_id="ABC-1", state="done", source="x", remaining="r")
+        with pytest.raises(service.WriteRefused, match="questions can't be recorded"):
+            work.record_question(db, "billing-api", text="Who signs off?", source="x")
+        with pytest.raises(service.WriteRefused, match="decisions can't be recorded"):
+            work.record_decision(db, "billing-api", tracker_id="ABC-1", text="x", source="x")
+
+
+def test_settings_change_ids_states_limits_and_sensitive_patterns(s, monkeypatch):
+    monkeypatch.setattr(s, "tracker_id_pattern", r"^#\d+$")
+    monkeypatch.setattr(s, "task_states", ["open", "closed"])
+    monkeypatch.setattr(s, "next_step_max", 10)
+    monkeypatch.setattr(s, "sensitive_patterns", {"an internal host": r"\.corp\.example\b"})
+    with session() as db:
+        service.add_project(db, "billing-api")
+        work.record(db, "billing-api", tracker_id="#12", state="open", source="x")
+        with pytest.raises(service.WriteRefused, match="state must be one of: open, closed"):
+            work.record(db, "billing-api", tracker_id="#12", state="done", source="x")
+        with pytest.raises(service.WriteRefused, match="limit is 10"):
+            work.record(
+                db, "billing-api", tracker_id="#12", state="open", source="x", next_step="x" * 11
+            )
+        with pytest.raises(service.WriteRefused, match="an internal host"):
+            work.record_question(db, "billing-api", text="Is ci.corp.example up?", source="x")
+
+
+def test_the_write_cap_holds(s, monkeypatch):
+    monkeypatch.setattr(s, "writes_per_hour", 2)
+    with session() as db:
+        service.add_project(db, "billing-api")
+    with session() as db:
+        work.record(db, "billing-api", tracker_id="ABC-1", state="started", source="x")
+    with session() as db, pytest.raises(service.WriteRefused, match="Write cap"):
+        work.record(db, "billing-api", tracker_id="ABC-1", state="done", source="x")
+
+
+def _at(project, tid, state, when):
+    with session() as db:
+        h = work.record(db, project, tracker_id=tid, state=state, source="mcp")
+        db.flush()
+        h.created_at = when
+
+
+def test_a_standup_covers_the_last_working_day_for_one_client():
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        service.add_project(db, "mobile-app", client="Acme Robotics")
+        service.add_project(db, "data-pipeline", client="Globex")
+
+    def at_(day, hour, project, tid, state):
+        _at(project, tid, state, datetime.fromisoformat(f"{day}T{hour:02d}:00:00-05:00"))
+
+    at_("2026-03-05", 10, "billing-api", "ABC-1", "started")  # Thursday
+    at_("2026-03-06", 9, "billing-api", "ABC-1", "in progress")  # Friday
+    at_("2026-03-06", 15, "billing-api", "ABC-1", "in review")
+    at_("2026-03-06", 11, "mobile-app", "ABC-2", "blocked")
+    at_("2026-03-06", 12, "data-pipeline", "GLX-9", "done")  # another client
+    at_("2026-03-09", 9, "billing-api", "ABC-3", "started")  # Monday itself: not yesterday
+    with session() as db:
+        st = work.standup(db, "acme robotics", today=date(2026, 3, 9))
+    assert st["day"] == "2026-03-06", "Monday's standup covers Friday"
+    moved = {m["tracker_id"]: m for m in st["moved"]}
+    assert set(moved) == {"ABC-1", "ABC-2"}
+    assert moved["ABC-1"]["from"] == "started" and moved["ABC-1"]["to"] == "in review"
+    assert moved["ABC-1"]["states"] == ["in progress", "in review"]
+    assert [b["tracker_id"] for b in st["blocked"]] == ["ABC-2"]
+    assert {n["tracker_id"] for n in st["now"]} == {"ABC-1", "ABC-3"}
+    with session() as db, pytest.raises(LookupError):
+        work.standup(db, "Nobody")
+
+
+def test_standup_notes_are_saved_replaced_and_read_back_the_next_day(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        work.record(db, "billing-api", tracker_id="ABC-1", state="in progress", source="mcp")
+    with session() as db:
+        for today in ("Finish ABC-1", "Finish ABC-1 review"):
+            work.save_standup(
+                db,
+                "acme robotics",
+                "2026-03-08",
+                yesterday="y1",
+                today=today,
+                blockers="",
+                source="mcp",
+            )
+    with session() as db:
+        notes = work.standups(db)["Acme Robotics"]
+        assert len(notes) == 1 and notes[0].today == "Finish ABC-1 review", "a re-save replaces"
+        st = work.standup(db, "acme robotics", today=date(2026, 3, 9))
+        assert st["previous_notes"]["today"] == "Finish ABC-1 review"
+        assert work.standup(db, "acme robotics", today=date(2026, 3, 8))["previous_notes"] is None
+
+        def save(day, **kw):
+            parts = {"yesterday": "y", "today": "t", "blockers": "", **kw}
+            return work.save_standup(db, "acme robotics", day, source="mcp", **parts)
+
+        with pytest.raises(service.WriteRefused, match="ARN"):
+            save("2026-03-09", yesterday="arn:aws:s3:::x")
+        with pytest.raises(service.WriteRefused, match="limit is 2000"):
+            save("2026-03-09", yesterday="x" * 2001)
+        with pytest.raises(service.WriteRefused, match="YYYY-MM-DD"):
+            save("March 9")
+        with pytest.raises(LookupError):
+            work.save_standup(
+                db, "nobody", "2026-03-09", yesterday="y", today="t", blockers="", source="mcp"
+            )
+        assert save("2026-03-09", yesterday="Deployed to staging-2").yesterday == (
+            "Deployed to staging-2"
+        ), "hostnames pass"
+        assert save("2026-03-10", yesterday="  ", today="Real").today == "Real"
+        with pytest.raises(service.WriteRefused, match="empty"):
+            save("2026-03-11", yesterday=" ", today="")
+    page = board.get("/standups").text
+    assert "Acme Robotics" in page and "Finish ABC-1 review" in page and "Copy" in page
+
+
+def test_a_decision_stays_in_every_brief_and_standup_until_it_is_posted(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        work.record(db, "billing-api", tracker_id="ABC-1", state="in review", source="mcp")
+    with session() as db:
+        first = work.record_decision(
+            db,
+            "billing-api",
+            tracker_id="abc-1",
+            text="Split  goes with the later rebuild",
+            source="mcp",
+        )
+        second = work.record_decision(
+            db, "billing-api", tracker_id="ABC-2", text="Keep the old client", source="mcp"
+        )
+        db.flush()
+        first_id, second_id = first.id, second.id
+        assert first.tracker_id == "ABC-1" and first.text == "Split goes with the later rebuild"
+        for bad, match in (
+            ({"tracker_id": "nope", "text": "x"}, "ticket like"),
+            ({"tracker_id": "ABC-1", "text": "x" * 141}, "limit is 140"),
+            ({"tracker_id": "ABC-1", "text": "  "}, "empty"),
+            ({"tracker_id": "ABC-1", "text": "account 123456789012"}, "12-digit"),
+        ):
+            with pytest.raises(service.WriteRefused, match=match):
+                work.record_decision(db, "billing-api", source="mcp", **bad)
+    with session() as db:
+        brief = work.brief(db, "billing-api")
+        assert [d["id"] for d in brief["unposted_decisions"]] == [first_id, second_id]
+        work.mark_posted(db, first_id, source="mcp")
+    with session() as db:
+        assert [d["id"] for d in work.brief(db, "billing-api")["unposted_decisions"]] == [second_id]
+        st = work.standup(db, "acme robotics", today=date.today() + timedelta(days=1))
+        assert [d["decision"] for d in st["unposted_decisions"]] == ["Keep the old client"]
+        with pytest.raises(service.WriteRefused, match="already marked posted"):
+            work.mark_posted(db, first_id, source="mcp")
+        with pytest.raises(service.WriteRefused, match="No decision"):
+            work.mark_posted(db, 9999, source="mcp")
+    assert "Post: Keep the old client" in board.get("/").text
+    page = board.get("/projects/billing-api").text
+    assert "Keep the old client" in page and "Split goes with" not in page
+
+
+def test_earlier_work_can_be_backfilled_with_when_it_happened(s):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", next_step="Today's step")
+    three_days = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
+    with session() as db:
+        h = work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-5",
+            state="done",
+            source="mcp",
+            at=three_days,
+            next_step="Old step",
+        )
+        db.flush()
+        assert h.source == "mcp:backfill" and h.created_at.date().isoformat() == three_days
+        for bad, match in (
+            ((datetime.now(UTC) + timedelta(days=1)).isoformat(), "future"),
+            ((datetime.now(UTC) - timedelta(days=61)).date().isoformat(), "60 days"),
+            ("last tuesday", "YYYY-MM-DD"),
+        ):
+            with pytest.raises(service.WriteRefused, match=match):
+                work.record(
+                    db, "billing-api", tracker_id="ABC-6", state="done", source="mcp", at=bad
+                )
+    today = datetime.now(_tz(s)).date().isoformat()
+    with session() as db:  # today's date is never "in the future", even before noon
+        work.record(db, "billing-api", tracker_id="ABC-7", state="started", source="x", at=today)
+    with session() as db:
+        p = service.find(db, "billing-api")
+        assert p.next_step == "Today's step", "a backfill doesn't overwrite today's next step"
+        assert [w["tracker_id"] for w in work.wins(db, [p.id])] == ["ABC-5"]
+        for st in ("in review", "done"):
+            work.record(db, "billing-api", tracker_id="ABC-8", state=st, source="x", at=three_days)
+        w = work.wins(db, [p.id])
+        assert [(x["tracker_id"], x["state"]) for x in w].count(("ABC-8", "done")) == 1
+        assert len(w) == 2, "one row per ticket, at its furthest"
+
+
+def test_questions_titles_todo_and_dropped_decisions(board, stranger):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-1",
+            state="in progress",
+            source="mcp",
+            title="Migrate billing to the new API",
+        )
+        work.record(db, "billing-api", tracker_id="ABC-9", state="todo", source="mcp")
+        q = work.record_question(
+            db,
+            "billing-api",
+            text="Should the migration keep the old invoice numbers?",
+            tracker_id="abc-1",
+            ask="finance lead",
+            source="mcp",
+        )
+        d1 = work.record_decision(
+            db, "billing-api", tracker_id="ABC-1", text="Split later", source="mcp"
+        )
+        db.flush()
+        qid, did = q.id, d1.id
+        with pytest.raises(service.WriteRefused, match="limit is 300"):
+            work.record_question(db, "billing-api", text="x" * 301, source="mcp")
+        with pytest.raises(service.WriteRefused, match="limit is 80"):
+            work.record(
+                db, "billing-api", tracker_id="ABC-2", state="todo", source="x", title="t" * 81
+            )
+    with session() as db:
+        pid = service.find(db, "billing-api").id
+        brief = work.brief(db, "billing-api")
+        assert [x["id"] for x in brief["open_questions"]] == [qid]
+        rows = {t["tracker_id"]: t for t in work.tickets(db, [pid])}
+        assert rows["ABC-1"]["title"] == "Migrate billing to the new API"
+        assert rows["ABC-9"]["state"] == "todo"
+        st = work.standup(db, "acme robotics", today=date.today() + timedelta(days=1))
+        assert {m["tracker_id"] for m in st["moved"]} == {"ABC-1"}, "todo isn't a move"
+        with pytest.raises(service.WriteRefused, match="why"):
+            work.drop_decision(db, did, reason=" ", source="mcp")
+        work.drop_decision(db, did, reason="duplicate of an earlier one", source="mcp")
+    home = board.get("/?client=Acme Robotics").text
+    assert "1 question to take in" in home and "old invoice numbers" in home
+    assert "Migrate billing to the new API" in home
+    assert stranger.post(f"/questions/{qid}/done", data={"answer": "no"}).status_code == 403
+    board.post(f"/questions/{qid}/done", data={"answer": "Keep them", "back": "/"})
+    with session() as db:
+        assert work.open_questions(db, [pid]) == []
+        assert work.unposted(db, [pid]) == []
+
+
+def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
+    tz = _tz(s)
+    today = datetime.now(tz).date()
+    friday = today - timedelta(days=(today.weekday() - 4) % 7 or 7)
+    monday = friday + timedelta(days=3)
+    saturday_after = monday + timedelta(days=5)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", next_step="Open the PR")
+    with session() as db:  # Friday: one ticket done, one moving, one blocked
+        for tid, state, title in (
+            ("ABC-1", "done", "Webhook retries"),
+            ("ABC-2", "in progress", None),
+            ("ABC-3", "blocked", "Invoice rounding"),
+        ):
+            work.record(
+                db,
+                "billing-api",
+                tracker_id=tid,
+                state=state,
+                source="x",
+                title=title or "",
+                at=friday.isoformat(),
+            )
+        work.record_decision(db, "billing-api", tracker_id="ABC-2", text="Split", source="x")
+
+    def at(d, h, m):
+        return datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h, minute=m)
+
+    with session() as db:
+        t = work.todays_notes(db, "acme robotics", now=at(monday, 9, 0))
+        d = t["draft"]
+        assert t["state"] == "draft" and d["covers"] == friday.isoformat(), "Monday covers Friday"
+        assert d["wins"] == "ABC-1, Webhook retries: done."
+        assert d["yesterday"] == "ABC-2: in progress.\nABC-3, Invoice rounding: blocked."
+        assert d["today"] == "ABC-2: keep going."
+        assert d["blockers"] == "ABC-3 is blocked.", "its title was already said"
+        assert sum(len(x.split()) for x in d.values()) <= 60, "short enough to say"
+    with session() as db:  # past the cutoff on a standup day: saved as the day's notes, once
+        t = work.todays_notes(db, "acme robotics", now=at(monday, 10, 31))
+        assert t["state"] == "frozen" and t["notes"].wins == "ABC-1, Webhook retries: done."
+    with session() as db:
+        assert work.todays_notes(db, "acme robotics", now=at(monday, 11, 0))["state"] == "saved"
+        assert db.query(StandupNote).count() == 1
+        saturday = work.todays_notes(db, "acme robotics", now=at(saturday_after, 11, 0))
+        assert saturday["state"] == "draft", "no standup on a weekend"
+    monkey_days = ["mon", "tue", "wed", "thu", "fri", "sat"]
+    s.standup_weekdays, original = monkey_days, s.standup_weekdays
+    try:
+        with session() as db:
+            t = work.todays_notes(db, "acme robotics", now=at(saturday_after, 11, 0))
+            assert t["state"] == "frozen", "Saturday made a standup day by the settings"
+    finally:
+        s.standup_weekdays = original
+
+
+def test_the_standup_limits_are_settings(s, monkeypatch):
+    tz = _tz(s)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        for i in range(5):
+            work.record(
+                db, "billing-api", tracker_id=f"ABC-{i}", state="done", source="x", at=d.isoformat()
+            )
+    with session() as db:
+        assert len(work.draft(db, "acme robotics", d + timedelta(days=1))["wins"].splitlines()) == 3
+        monkeypatch.setattr(s, "standup_wins", 1)
+        assert len(work.draft(db, "acme robotics", d + timedelta(days=1))["wins"].splitlines()) == 1
+
+
+def test_the_standup_names_the_tickets_with_the_most_time_yesterday(s):
+    from ledger import timetrack
+
+    tz = _tz(s)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+
+    def at(h):
+        return datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-1",
+            state="in progress",
+            source="x",
+            title="Production deploy",
+            at=d.isoformat(),
+        )
+        timetrack.add_entry(db, "billing-api", at(9), at(12), "ABC-1")
+        timetrack.add_entry(db, "billing-api", at(13), at(13) + timedelta(minutes=40), "ABC-2")
+    with session() as db:
+        out = work.draft(db, "acme robotics", d + timedelta(days=1))
+    assert out["yesterday"].splitlines() == [
+        "ABC-1, Production deploy: about 3 hours, in progress.",
+        "ABC-2: about 45 minutes.",
+    ]
+
+
+def test_the_same_ticket_id_in_two_projects_stays_two_rows():
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        service.add_project(db, "mobile-app", client="Acme Robotics")
+        work.record(db, "billing-api", tracker_id="ABC-1", state="in review", source="x")
+        work.record(db, "mobile-app", tracker_id="ABC-1", state="blocked", source="x")
+        rows = work.tickets(db, [service.find(db, n).id for n in ("billing-api", "mobile-app")])
+    assert sorted((t["project"], t["state"]) for t in rows) == [
+        ("billing-api", "in review"),
+        ("mobile-app", "blocked"),
+    ]
+
+
+def test_the_standup_says_what_happened_not_ticket_states(s):
+    """Sessions say what changed in one sentence, and each ticket's real next step: the draft
+    is made of those, not 'sent to review' or 'follow up on the review'."""
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from ledger import service, work
+    from ledger.db import session
+
+    tz = ZoneInfo(s.timezone)
+    today = datetime.now(tz).date()
+    yday = today - timedelta(days=1)
+    t = datetime.combine(yday, datetime.min.time(), tzinfo=tz).replace(hour=11)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="in review",
+            source="mcp",
+            title="Retry webhooks",
+            at=t.isoformat(),
+            update="Webhooks now retry three times with backoff; the PR is up",
+            next_step="Merge once the payments team approves",
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-2",
+            state="blocked",
+            source="mcp",
+            title="Invoice rounding",
+            at=(t + timedelta(hours=1)).isoformat(),
+            update="Waiting on finance to choose the rounding rule",
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-3",
+            state="in progress",
+            source="mcp",
+            title="Nightly export",
+            at=(t + timedelta(hours=2)).isoformat(),
+            update="The export runs end to end on staging",
+            next_step="Add the retry for partial failures",
+        )
+        d = work.draft(db, "Acme Robotics", today)
+    assert "Webhooks now retry three times with backoff; the PR is up." in d["wins"]
+    assert "Merge once the payments team approves." in d["today"] or (
+        "Add the retry for partial failures." in d["today"]
+    )
+    assert "Waiting on finance to choose the rounding rule." in d["blockers"]
+    assert "The export runs end to end on staging." in d["yesterday"]
+    for canned in ("follow up on the review", "keep going", "is blocked"):
+        assert canned not in (d["today"] + d["blockers"]), canned
+    with session() as db:
+        s.free_text_allowed = ["standup_notes"]
+        try:
+            work.record(
+                db, "billing-api", tracker_id="ACME-4", state="started", source="mcp", update="x"
+            )
+            raise AssertionError("updates off should refuse")
+        except service.WriteRefused:
+            pass
+    _ = UTC

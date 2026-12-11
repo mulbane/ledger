@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{# A client's week, and what's been entered into Toggl yet. #}
+{% macro hm(m) %}{{ (m // 60)|int }}h {{ "%02d"|format((m % 60)|int) }}m{% endmacro %}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}
+  <h1>Week of {{ w.monday.strftime("%B %-d") }}</h1>
+  <p class="sub"><a href="/time/{{ day }}?client={{ client|urlencode }}">← Day view</a> · <strong>{{ hm(w.minutes) }} this week</strong> · <a href="/time-week?of={{ prev }}&client={{ client|urlencode }}">earlier week</a> · <a href="/time-week?of={{ next }}&client={{ client|urlencode }}">later week</a> · <a href="/export/time.csv?start={{ w.monday }}&end={{ w.days[-1].day }}&client={{ client|urlencode }}">Download CSV</a></p>
+</div>
+{% endblock %}
+{% block body %}
+<div class="grid2">
+<section class="card">
+  <h2>Days</h2>
+  <div class="rows">{% for d in w.days %}
+    <div class="row"><span><a href="/time/{{ d.day }}?client={{ client|urlencode }}">{{ d.day.strftime("%a %b %-d") }}</a></span>
+      <span>{% if settings().toggl %}{% if d.toggl %}{% if d.toggl.changed %}<span class="st blocked">changed since entered</span>{% else %}<span class="st done">in Toggl</span>{% endif %}{% elif d.minutes %}<span class="st started">not in Toggl</span>{% endif %}{% endif %}{% if d.proposals %} <span class="why">{{ d.proposals }} proposal{{ "s" if d.proposals != 1 }} to review</span>{% endif %}</span>
+      <span class="meta"><strong>{{ hm(d.minutes) if d.minutes else "" }}</strong></span></div>
+  {% endfor %}</div>
+  <div class="total"><span>Total this week</span><span>{{ hm(w.minutes) }}</span></div>
+</section>
+<section class="card">
+  <h2>By ticket</h2>
+  {% for (proj, tid), m in w.totals %}<div class="row"><span class="tid">{{ tid or "" }}</span><span>{% if not tid %}{{ w.untracked.get(proj) or "No ticket" }}{% else %}{{ titles.get((name_to_id.get(proj), tid)) or "" }}{% endif %} <span class="why">{{ proj }}</span></span><span class="meta"><strong>{{ hm(m) }}</strong></span></div>
+  {% else %}<p class="why">Nothing this week.</p>{% endfor %}
+  {% if w.totals %}<div class="total"><span>Total this week</span><span>{{ hm(w.minutes) }}</span></div>{% endif %}
+</section>
+</div>
+{% endblock %}

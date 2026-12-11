@@ -1,0 +1,309 @@
+"""Pure functions: what counts as a ticket, what text is refused, and how activity becomes time.
+
+No database and no settings lookups here: callers pass the values in. Everything is tested in
+`tests/test_rules.py` and `tests/test_time_rules.py`.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+# ---- tickets and states -----------------------------------------------------------------
+
+#: A tracker ticket, e.g. ABC-123. References only: the ticket's detail stays in the tracker.
+TRACKER_ID = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,6}$")
+TASK_STATES = ("todo", "started", "in progress", "blocked", "in review", "done")
+
+#: What must never be stored, as (rule, pattern). Plain code, no model.
+SENSITIVE: tuple[tuple[str, re.Pattern], ...] = (
+    ("an AWS access key ID", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("a private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    (
+        "a token",
+        re.compile(
+            r"(?:\bghp_|\bgho_|\bghu_|\bghs_|\bgithub_pat_|\bglpat-|\bxox[abprs]-|\bsk-ant-"
+            r"|\bsk-[A-Za-z0-9]{16}|\blin_api_)[A-Za-z0-9_-]{8,}"
+        ),
+    ),
+    ("a JSON web token", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}")),
+    ("a 12-digit account number", re.compile(r"(?<![\d.-])\d{12}(?![\d.-])")),
+    ("an ARN", re.compile(r"\barn:", re.IGNORECASE)),
+)
+
+
+def sensitive(text: str | None, extra: tuple[tuple[str, re.Pattern], ...] = ()) -> str | None:
+    """The rule a piece of text breaks, or None. Never returns the text itself."""
+    if not text:
+        return None
+    for rule, pattern in SENSITIVE + tuple(extra):
+        if pattern.search(text):
+            return rule
+    return None
+
+
+# ---- time per ticket --------------------------------------------------------------------
+
+#: A ticket in a branch name, any case: feature/abc-42-new-invoices -> ABC-42.
+BRANCH_TICKET = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{1,9})-(\d{1,6})(?!\d)")
+IDLE = timedelta(minutes=20)
+
+
+def ticket_in_branch(branch: str | None) -> str | None:
+    for m in BRANCH_TICKET.finditer(branch or ""):
+        letters = m.group(1)
+        if any(c.isalpha() for c in letters) and not letters.isdigit():
+            return f"{letters.upper()}-{int(m.group(2))}"
+    return None
+
+
+@dataclass
+class Block:
+    key: tuple  # (project_id, tracker_id)
+    start: datetime
+    end: datetime
+
+    @property
+    def minutes(self) -> float:
+        return (self.end - self.start).total_seconds() / 60
+
+
+def time_blocks(events, day_start: datetime, day_end: datetime, idle: timedelta = IDLE):
+    """Activity into time, by fixed rules. Each minute belongs to the latest prompt's
+    (project, ticket); a reply extends the block but never changes it, however long the session
+    worked on it; a gap longer than `idle` after a reply ends the block at that reply. Blocks are
+    clipped to [day_start, day_end). `events`: (at, kind, key) in any order, kind "prompt" or
+    "stop"."""
+    out: list[Block] = []
+    cur: Block | None = None
+    key = None
+    waiting = False  # a prompt is out and its reply hasn't finished: that's work, not idle
+    for at, kind, k in sorted(events, key=lambda e: e[0]):
+        if kind == "prompt":
+            if cur and (at - cur.end > idle or k != cur.key):
+                if at - cur.end <= idle:
+                    cur.end = at  # switching straight to other work: the time up to it counts
+                out.append(cur)
+                cur = None
+            key = k
+            if cur is None:
+                cur = Block(key, at, at)
+            else:
+                cur.end = at
+            waiting = True
+        else:  # a reply finishing: extends the block it belongs to, however long it took
+            if cur and (waiting or at - cur.end <= idle):
+                cur.end = at
+            elif cur:
+                out.append(cur)
+                cur = None
+            waiting = False
+    if cur:
+        out.append(cur)
+    clipped = []
+    for b in out:
+        s, e = max(b.start, day_start), min(b.end, day_end)
+        if e > s:
+            clipped.append(Block(b.key, s, e))
+    return clipped
+
+
+def subtract(blocks, taken):
+    """Blocks minus the [start, end) intervals in `taken` (hand-entered time wins)."""
+    out = []
+    for b in blocks:
+        pieces = [(b.start, b.end)]
+        for ts, te in taken:
+            nxt = []
+            for s, e in pieces:
+                if te <= s or ts >= e:
+                    nxt.append((s, e))
+                    continue
+                if s < ts:
+                    nxt.append((s, ts))
+                if te < e:
+                    nxt.append((te, e))
+            pieces = nxt
+        out += [Block(b.key, s, e) for s, e in pieces if e > s]
+    return out
+
+
+def tidy(blocks, *, drop_under: float = 1, fold_under: float = 5):
+    """Make a day's computed blocks readable. Drops blocks under `drop_under` minutes; folds a
+    block under `fold_under` minutes that sits between two blocks of the same ticket into them;
+    joins blocks of the same ticket that touch."""
+    bs = sorted((b for b in blocks if b.minutes >= drop_under), key=lambda b: b.start)
+    changed = True
+    while changed:
+        changed = False
+        for i in range(1, len(bs) - 1):
+            a, mid, c = bs[i - 1], bs[i], bs[i + 1]
+            if (
+                mid.minutes < fold_under
+                and a.key == c.key != mid.key
+                and mid.start - a.end <= timedelta(minutes=1)
+                and c.start - mid.end <= timedelta(minutes=1)
+            ):
+                bs[i - 1 : i + 2] = [Block(a.key, a.start, c.end)]
+                changed = True
+                break
+    out: list[Block] = []
+    for b in bs:
+        if out and out[-1].key == b.key and b.start - out[-1].end <= timedelta(minutes=1):
+            out[-1] = Block(b.key, out[-1].start, max(out[-1].end, b.end))
+        else:
+            out.append(b)
+    return out
+
+
+QUARTER = 15
+
+
+def snap(when: datetime, step: int = QUARTER) -> datetime:
+    """To the nearest `step` minutes (half-way rounds up), on the hour's grid."""
+    base = when.replace(minute=0, second=0, microsecond=0)
+    mins = (when - base).total_seconds() / 60
+    return base + timedelta(minutes=int((mins + step / 2) // step) * step)
+
+
+#: Branches with no ticket that are worth naming. Any other branch without a ticket is
+#: "another branch": its name can say what the work is, and only references are kept.
+BASE_BRANCHES = ("main", "master", "dev", "develop", "development", "staging", "trunk", "HEAD")
+
+
+def branch_label(branch: str | None) -> str | None:
+    """What may be kept about a branch with no ticket in it; None when it has a ticket."""
+    b = (branch or "").strip()
+    if not b or ticket_in_branch(b):
+        return None
+    return b if b in BASE_BRANCHES else "another branch"
+
+
+def possible_time(
+    events,
+    counted,
+    day_start: datetime,
+    day_end: datetime,
+    *,
+    max_gap: timedelta,
+    step: int = QUARTER,
+) -> list[dict]:
+    """Time that may have been work but wasn't counted: quick prompts with long gaps between
+    them (reading, testing, reviewing while the session waits) fall below what's billed.
+
+    A stretch is a run of events for one (project, ticket) with no gap longer than `max_gap`,
+    lasting at least one step. Whatever part of it isn't already `counted` ([(start, end)]),
+    snapped out to whole steps and at least one step long, is possible time. `events`:
+    (at, kind, key). Returns [{start, end, key, prompts}]; nothing is billed until it's kept."""
+    q = timedelta(minutes=step)
+    stretches: list[dict] = []
+    for at, kind, key in sorted(events, key=lambda e: e[0]):
+        cur = stretches[-1] if stretches else None
+        if cur and cur["key"] == key and at - cur["end"] <= max_gap:
+            cur["end"] = at
+        else:
+            cur = {"key": key, "start": at, "end": at, "prompts": 0}
+            stretches.append(cur)
+        cur["prompts"] += kind == "prompt"
+    out = []
+    for st in stretches:
+        if st["end"] - st["start"] < q or not st["prompts"]:
+            continue
+        a, b = max(_floor(st["start"], step), day_start), min(day_end, _ceil(st["end"], step))
+        for piece in subtract([Block(st["key"], a, b)], list(counted)):
+            # Only whole steps not touching counted time: shrink inwards to step boundaries.
+            s2, e2 = _ceil(piece.start, step), _floor(piece.end, step)
+            if e2 - s2 >= q:
+                out.append({"start": s2, "end": e2, "key": st["key"], "prompts": st["prompts"]})
+    return out
+
+
+def _floor(when: datetime, step: int = QUARTER) -> datetime:
+    base = when.replace(minute=0, second=0, microsecond=0)
+    return base + timedelta(minutes=int((when - base).total_seconds() // 60 // step) * step)
+
+
+def _ceil(when: datetime, step: int = QUARTER) -> datetime:
+    down = _floor(when, step)
+    return down if down == when else down + timedelta(minutes=step)
+
+
+def to_quarters(
+    rows: list[dict],
+    step: int = QUARTER,
+    until: datetime | None = None,
+    *,
+    join_gap: int | None = None,
+    drop_under_half: bool = True,
+) -> list[dict]:
+    """Billable time in whole steps (quarter hours by default): nobody bills 2 minutes.
+
+    1. Stretches of the same project, ticket and note less than `join_gap` minutes apart join.
+    2. Each joined stretch's time worked (not the gaps) rounds to the nearest `step`; under half a
+       step is dropped (or, with `drop_under_half` off, billed as one step).
+    3. It's placed from its start snapped to the step, after the one before it, and never past
+       `until` (the end of the day)."""
+    gap = timedelta(minutes=step if join_gap is None else join_gap)
+
+    def key(x):
+        return (x["project"], x["tracker_id"], x.get("note"), x.get("kind"))
+
+    runs: list[dict] = []
+    for row in sorted(rows, key=lambda x: x["start"]):
+        prev = runs[-1] if runs else None
+        if prev and key(prev) == key(row) and row["start"] - prev["end"] < gap:
+            prev["end"] = max(prev["end"], row["end"])
+            prev["worked"] += row["minutes"]
+        else:
+            runs.append({**row, "worked": row["minutes"]})
+    out: list[dict] = []
+    for run in runs:
+        steps = int((run["worked"] + step / 2) // step)
+        if steps == 0 and not drop_under_half and run["worked"] > 0:
+            steps = 1
+        if steps == 0:
+            continue
+        s = snap(run["start"], step)
+        if until is not None:  # never past the end of the day
+            s = min(s, until - timedelta(minutes=steps * step))
+        if out and s < out[-1]["end"]:
+            s = out[-1]["end"]
+        e = s + timedelta(minutes=steps * step)
+        item = {k: v for k, v in run.items() if k != "worked"}
+        out.append({**item, "start": s, "end": e, "minutes": steps * step})
+    if until is not None:
+        # Pushed after an earlier stretch, one could still end past midnight. From the last
+        # back, slide any stretch that ends too late earlier, keeping its length.
+        limit = until
+        for item in reversed(out):
+            if item["end"] > limit:
+                shift = item["end"] - limit
+                item["start"], item["end"] = item["start"] - shift, limit
+            limit = item["start"]
+    return out
+
+
+# ---- saying things aloud ----------------------------------------------------------------
+
+_BREAK = re.compile(r"\s(?:(?:and|through|across|at|for the|so that)\b|\()")
+
+
+def short_title(title: str | None, words: int = 7) -> str | None:
+    """A title as it's said aloud: cut at a natural break ("... and check them", "... at x.y.z",
+    "(...)") after the first few words, and at most `words` words."""
+    if not title:
+        return None
+    m = _BREAK.search(title)
+    if m and len(title[: m.start()].split()) >= 3:
+        title = title[: m.start()]
+    return " ".join(title.split()[:words]).rstrip(",;:")
+
+
+def about(minutes: float) -> str:
+    """Time as it's said: "about 45 minutes", "about 3½ hours"."""
+    if minutes < 60:
+        return f"about {max(15, round(minutes / 15) * 15)} minutes"
+    halves = round(minutes / 30) / 2
+    whole = int(halves)
+    return f"about {whole}{'½' if halves - whole else ''} hour{'s' if halves > 1 else ''}"

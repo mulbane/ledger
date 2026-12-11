@@ -1,0 +1,793 @@
+"""Where each ticket stands, decisions to post, questions to take in, and standups.
+
+References only by default: a handoff is a ticket id, its state and a short next step. The
+ticket's detail stays in the tracker, which Ledger never reads; coding sessions are the bridge.
+Every free-text field passes `service.check_text`.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import Decision, Handoff, Project, Question, StandupNote, Ticket
+from .rules import about, short_title
+from .service import (
+    WriteRefused,
+    check_cap,
+    check_text,
+    client_name,
+    find,
+    free_text,
+    log,
+    projects,
+)
+from .service import state as _state
+from .service import tracker_id as _tracker_id
+
+#: Prose a handoff may carry only when the instance allows handoff notes.
+PROSE = ("done", "remaining")
+#: Prose and follow-up fields a client may send that are always refused: Ledger keeps
+#: references, not content.
+REFUSED = ("decisions", "follow_up", "follow_up_on", "settles", "ref")
+#: Open tickets that need the owner come first.
+STATE_ORDER = {"blocked": 0, "in review": 1, "in progress": 2, "started": 3, "todo": 4}
+
+
+def _tz() -> ZoneInfo:
+    return ZoneInfo(settings().timezone)
+
+
+def record(
+    db: Session,
+    name: str,
+    *,
+    tracker_id: str,
+    state: str,
+    next_step: str = "",
+    source: str,
+    at: str | datetime | None = None,
+    title: str = "",
+    update: str = "",
+    **prose,
+) -> Handoff:
+    """A handoff: which ticket, where it stands, and the next step.
+
+    `at`: when the state change really happened, to backfill earlier work from the tracker. Not
+    in the future, at most `backfill_days` back, and marked as a backfill."""
+    unknown = sorted(set(prose) - set(PROSE) - set(REFUSED))
+    if unknown:
+        raise WriteRefused(f"Unknown field(s): {', '.join(unknown)}.")
+    sent = sorted(k for k, v in prose.items() if v and (k in REFUSED or k in PROSE))
+    if any(k in REFUSED for k in sent) or (sent and not settings().free_text("handoff_notes")):
+        raise WriteRefused(
+            f"This instance keeps references only: {', '.join(sent)} can't be recorded. Send "
+            f"the ticket, its state and a next step of at most {settings().next_step_max} "
+            "characters."
+        )
+    tid = _tracker_id(tracker_id)
+    st = _state(state)
+    next_step = (next_step or "").strip()
+    if next_step:
+        check_text("next_step", next_step, limit=settings().next_step_max)
+    title = " ".join((title or "").split())
+    if title:
+        check_text("title", title, limit=settings().title_max)
+    update = " ".join((update or "").split())
+    if update:
+        if not settings().free_text("updates"):
+            raise WriteRefused("This instance doesn't keep updates: send the state and next step.")
+        check_text("update", update, limit=settings().update_max)
+    notes = {k: (prose.get(k) or "").strip() or None for k in PROSE}
+    for k, v in notes.items():
+        if v:
+            check_text(k, v, limit=settings().standup_part_max)
+    when = backfill_time(at)
+    check_cap(db)
+    p = find(db, name)
+    if title:
+        set_title(db, p, tid, title)
+    h = Handoff(
+        project=p,
+        source=f"{source}:backfill" if when else source,
+        tracker_id=tid,
+        state=st,
+        done=notes["done"],
+        remaining=notes["remaining"],
+        update_line=update or None,
+        next_line=next_step or None,
+    )
+    if when:
+        h.created_at = when
+    db.add(h)
+    if next_step and not when:  # a backfill never overwrites today's next step
+        p.next_step, p.next_step_set_at = next_step, datetime.now(UTC)
+    log(db, source, "handoff", p.name, f"{tid} {st}")
+    return h
+
+
+def backfill_time(at) -> datetime | None:
+    """`at` as an aware time: an ISO time, or a date (noon that day in the instance timezone)."""
+    if at in (None, ""):
+        return None
+    tz = _tz()
+    if isinstance(at, str):
+        text = at.strip()
+        try:
+            when = datetime.fromisoformat(text)
+        except ValueError:
+            raise WriteRefused("at must be a date (YYYY-MM-DD) or an ISO time.") from None
+        if len(text) == 10:  # a bare date: noon that day, or now if that's still ahead
+            when = min(when.replace(hour=12, tzinfo=tz), datetime.now(tz))
+    else:
+        when = at
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=tz)
+    now = datetime.now(UTC)
+    days = settings().backfill_days
+    if when > now + timedelta(minutes=5):
+        raise WriteRefused("at can't be in the future.")
+    if when < now - timedelta(days=days):
+        raise WriteRefused(f"at can be at most {days} days back.")
+    return when
+
+
+def open_items(db: Session, p: Project) -> list[dict]:
+    """Each ticket's latest state, for tickets not done, most urgent first."""
+    latest: dict[str, Handoff] = {}
+    for h in db.scalars(
+        select(Handoff).where(Handoff.project_id == p.id).order_by(Handoff.created_at, Handoff.id)
+    ):
+        latest[h.tracker_id] = h
+    items = [
+        {"tracker_id": t, "state": h.state, "last_touched": h.created_at}
+        for t, h in latest.items()
+        if h.state != "done"
+    ]
+    return sorted(
+        items, key=lambda i: (STATE_ORDER.get(i["state"], 9), -i["last_touched"].timestamp())
+    )
+
+
+def brief(db: Session, name: str) -> dict:
+    p = find(db, name)
+    s = settings()
+    return {
+        "project": p.name,
+        "client": p.client,
+        "priority": p.priority,
+        "status": p.status,
+        "next_step": p.next_step,
+        "rules": p.rules,
+        "open_items": open_items(db, p),
+        "unposted_decisions": unposted(db, [p.id]),
+        "open_questions": open_questions(db, [p.id]),
+        "recent_answers": answered_questions(db, [p.id], limit=5),
+        "how_to_hand_off": (
+            "record_handoff with the ticket (tracker_id), its state ("
+            + ", ".join(s.task_states)
+            + f") and a next step of at most {s.next_step_max} characters. Nothing else: the "
+            "ticket's detail stays in the tracker."
+        ),
+    }
+
+
+def whats_next(db: Session, limit: int = 3) -> list[dict]:
+    out = []
+    for p in projects(db):
+        if p.status != "active":
+            continue
+        items = open_items(db, p)
+        out.append(
+            {
+                "project": p.name,
+                "client": p.client,
+                "priority": p.priority,
+                "next_step": p.next_step,
+                "first": items[0] if items else None,
+            }
+        )
+    out.sort(key=lambda o: (o["priority"], STATE_ORDER.get((o["first"] or {}).get("state"), 9)))
+    return out[:limit]
+
+
+def list_projects(db: Session) -> list[dict]:
+    return [
+        {
+            "project": p.name,
+            "client": p.client,
+            "status": p.status,
+            "priority": p.priority,
+            "open_items": len(open_items(db, p)),
+        }
+        for p in projects(db)
+    ]
+
+
+# ---- standups -----------------------------------------------------------------------------
+
+
+def _client_projects(db: Session, client: str) -> list[Project]:
+    mine = [p for p in projects(db) if (p.client or "").lower() == client.strip().lower()]
+    if not mine:
+        raise LookupError(f"No projects for client {client!r}.")
+    return mine
+
+
+def latest_lines(db: Session, project_ids: list[int], before: datetime | None = None) -> dict:
+    """Each ticket's latest update and next step from its handoffs: (project_id, ticket) ->
+    {"update", "update_at", "next"}."""
+    q = select(Handoff).where(Handoff.project_id.in_(project_ids or [0]))
+    if before is not None:
+        q = q.where(Handoff.created_at < before)
+    out: dict[tuple, dict] = {}
+    for h in db.scalars(q.order_by(Handoff.created_at, Handoff.id)):
+        e = out.setdefault(
+            (h.project_id, h.tracker_id), {"update": None, "update_at": None, "next": None}
+        )
+        if h.update_line:
+            e["update"], e["update_at"] = h.update_line, h.created_at
+        if h.next_line:
+            e["next"] = h.next_line
+    return out
+
+
+def standup(db: Session, client: str, today: date | None = None) -> dict:
+    """The facts for a client's standup: the last working day before today (the latest day with
+    handoffs, so Monday covers Friday), what moved that day, what's in progress and what's
+    blocked. References only: the session expands them with the tracker's titles."""
+    tz = _tz()
+    today = today or datetime.now(tz).date()
+    mine = _client_projects(db, client)
+    ids = [p.id for p in mine]
+    start = datetime.combine(today, datetime.min.time(), tzinfo=tz)
+    rows = list(
+        db.scalars(
+            select(Handoff)
+            .where(Handoff.project_id.in_(ids), Handoff.created_at < start)
+            .order_by(Handoff.created_at, Handoff.id)
+        )
+    )
+    prev = _notes(last_notes(db, mine[0].client, before=today))
+    if not rows:
+        return {
+            "client": mine[0].client,
+            "day": None,
+            "previous_notes": prev,
+            "unposted_decisions": unposted(db, ids),
+            "open_questions": open_questions(db, ids),
+            "wins_this_week": [],
+            "moved": [],
+            "now": [],
+            "blocked": [],
+            "next_steps": {p.name: p.next_step for p in mine if p.next_step},
+        }
+    day = rows[-1].created_at.astimezone(tz).date()
+    day_start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
+    day_end = day_start + timedelta(days=1)
+    before: dict[tuple, str] = {}
+    moved: dict[tuple, dict] = {}
+    names = {p.id: p.name for p in mine}
+    for h in rows:
+        k = (h.project_id, h.tracker_id)
+        if h.created_at < day_start:
+            before[k] = h.state
+        elif h.created_at < day_end:
+            m = moved.setdefault(
+                k,
+                {
+                    "tracker_id": h.tracker_id,
+                    "project": names[h.project_id],
+                    "from": before.get(k),
+                    "states": [],
+                },
+            )
+            if not m["states"] or m["states"][-1] != h.state:
+                m["states"].append(h.state)
+            if h.update_line:
+                m["update"] = h.update_line
+    lines = latest_lines(db, ids)
+    now, blocked = [], []
+    for p in mine:
+        for i in open_items(db, p):
+            line = lines.get((p.id, i["tracker_id"]), {})
+            entry = {
+                "tracker_id": i["tracker_id"],
+                "project": p.name,
+                "state": i["state"],
+                "update": line.get("update"),
+                "next": line.get("next"),
+            }
+            (blocked if i["state"] == "blocked" else now).append(entry)
+    return {
+        "client": mine[0].client,
+        "day": day.isoformat(),
+        "previous_notes": prev,
+        "unposted_decisions": unposted(db, ids),
+        "open_questions": open_questions(db, ids),
+        "wins_this_week": wins(db, ids),
+        # A ticket only put on the list ("todo") hasn't moved.
+        "moved": [
+            {**m, "to": m["states"][-1]} for m in moved.values() if set(m["states"]) != {"todo"}
+        ],
+        "now": now,
+        "blocked": blocked,
+        "next_steps": {p.name: p.next_step for p in mine if p.next_step},
+        "how_to_write_it": (
+            "Start Yesterday from previous_notes' Today. Look up each ticket's title and what "
+            "changed in the tracker with your own tools, and write Yesterday / Today / Blockers, "
+            "plus Wins (the positives to lead with, from wins_this_week) and Details (short facts "
+            "to answer likely questions). Show it to the user; once they approve it, save it with "
+            "save_standup."
+        ),
+    }
+
+
+def last_notes(db: Session, client: str, *, before: date) -> StandupNote | None:
+    return db.scalars(
+        select(StandupNote)
+        .where(StandupNote.client == client, StandupNote.day < before)
+        .order_by(StandupNote.day.desc())
+        .limit(1)
+    ).first()
+
+
+def _notes(n: StandupNote | None) -> dict | None:
+    if n is None:
+        return None
+    return {
+        "day": n.day.isoformat(),
+        "yesterday": n.yesterday,
+        "today": n.today,
+        "blockers": n.blockers,
+        "wins": n.wins,
+        "details": n.details,
+    }
+
+
+def save_standup(
+    db: Session,
+    client: str,
+    day,
+    *,
+    yesterday: str,
+    today: str,
+    blockers: str,
+    source: str,
+    wins: str = "",
+    details: str = "",
+) -> StandupNote:
+    """Approved standup notes for a day. Saving again that day replaces them."""
+    free_text("standup_notes", "standup notes")
+    if isinstance(day, str):
+        try:
+            day = date.fromisoformat(day.strip())
+        except ValueError:
+            raise WriteRefused("date must be YYYY-MM-DD.") from None
+    parts = (
+        ("yesterday", yesterday),
+        ("today", today),
+        ("blockers", blockers),
+        ("wins", wins),
+        ("details", details),
+    )
+    for field, text in parts:
+        check_text(field, text or "", limit=settings().standup_part_max)
+    if not any((text or "").strip() for _, text in parts):
+        raise WriteRefused("These notes are empty.")
+    check_cap(db)
+    name = client_name(db, client)
+    n = db.scalar(select(StandupNote).where(StandupNote.client == name, StandupNote.day == day))
+    if n is None:
+        n = StandupNote(client=name, day=day, saved_by=source)
+        db.add(n)
+    n.yesterday, n.today, n.blockers = (
+        (yesterday or "").strip(),
+        (today or "").strip(),
+        (blockers or "").strip(),
+    )
+    n.wins, n.details = (wins or "").strip(), (details or "").strip()
+    n.saved_by, n.saved_at = source, datetime.now(UTC)
+    log(db, source, "standup", None, f"{name} {day}")
+    return n
+
+
+def standups(db: Session) -> dict[str, list[StandupNote]]:
+    out: dict[str, list[StandupNote]] = {}
+    for n in db.scalars(select(StandupNote).order_by(StandupNote.day.desc(), StandupNote.client)):
+        out.setdefault(n.client, []).append(n)
+    return out
+
+
+# ---- decisions ----------------------------------------------------------------------------
+
+
+def record_decision(db: Session, name: str, *, tracker_id: str, text: str, source: str) -> Decision:
+    """A decision that has to reach the tracker: kept until marked posted."""
+    free_text("decisions", "decisions")
+    tid = _tracker_id(tracker_id)
+    text = " ".join((text or "").split())
+    if not text:
+        raise WriteRefused("The decision is empty.")
+    check_text("text", text, limit=settings().decision_max)
+    check_cap(db)
+    p = find(db, name)
+    d = Decision(project=p, tracker_id=tid, text=text, source=source)
+    db.add(d)
+    log(db, source, "decision", p.name, tid)
+    return d
+
+
+def mark_posted(db: Session, decision_id: int, *, source: str) -> Decision:
+    d = db.get(Decision, int(decision_id))
+    if d is None:
+        raise WriteRefused(f"No decision #{decision_id}.")
+    if d.posted_at is not None:
+        raise WriteRefused(f"Decision #{d.id} was already marked posted.")
+    check_cap(db)
+    d.posted_at, d.posted_by = datetime.now(UTC), source
+    log(db, source, "posted", d.project.name, f"decision {d.id}")
+    return d
+
+
+def drop_decision(db: Session, decision_id: int, *, reason: str, source: str) -> None:
+    """A decision recorded by mistake (a duplicate, or one reversed): removed, with the reason in
+    the write log. Marking it posted would claim a post that never happened."""
+    d = db.get(Decision, int(decision_id))
+    if d is None:
+        raise WriteRefused(f"No decision #{decision_id}.")
+    if d.posted_at is not None:
+        raise WriteRefused(f"Decision #{d.id} is already posted; it stays on the record.")
+    reason = " ".join((reason or "").split())
+    if not reason:
+        raise WriteRefused("Say why it's being dropped.")
+    check_text("reason", reason, limit=140)
+    check_cap(db)
+    log(db, source, "drop decision", d.project.name, f"#{d.id} {d.tracker_id}: {reason}")
+    db.delete(d)
+
+
+def unposted(db: Session, project_ids: list[int]) -> list[dict]:
+    """Decisions not yet on the tracker, oldest first."""
+    return [
+        {
+            "id": d.id,
+            "project": d.project.name,
+            "tracker_id": d.tracker_id,
+            "decision": d.text,
+            "decided": d.created_at,
+        }
+        for d in db.scalars(
+            select(Decision)
+            .where(Decision.project_id.in_(project_ids or [0]), Decision.posted_at.is_(None))
+            .order_by(Decision.created_at, Decision.id)
+        )
+    ]
+
+
+# ---- tickets and titles -------------------------------------------------------------------
+
+
+def tickets(db: Session, project_ids: list[int]) -> list[dict]:
+    """Every ticket's current state, since when, and its history of states. Most urgent first,
+    then the longest in its state. The same id in two projects is two rows."""
+    by: dict[tuple[int, str], dict] = {}
+    names = {p.id: p.name for p in projects(db)}
+    for h in db.scalars(
+        select(Handoff)
+        .where(Handoff.project_id.in_(project_ids or [0]))
+        .order_by(Handoff.created_at, Handoff.id)
+    ):
+        t = by.setdefault(
+            (h.project_id, h.tracker_id),
+            {
+                "tracker_id": h.tracker_id,
+                "project": names.get(h.project_id),
+                "project_id": h.project_id,
+                "history": [],
+            },
+        )
+        if not t["history"] or t["history"][-1]["state"] != h.state:
+            t["history"].append({"state": h.state, "at": h.created_at})
+        t["touched"] = h.created_at
+    known = titles(db, project_ids)
+    for t in by.values():
+        t["state"] = t["history"][-1]["state"]
+        t["since"] = t["history"][-1]["at"]
+        t["title"] = known.get((t["project_id"], t["tracker_id"]))
+    order = {**STATE_ORDER, "done": 9}
+    return sorted(by.values(), key=lambda t: (order.get(t["state"], 8), t["since"]))
+
+
+def wins(db: Session, project_ids: list[int], *, days: int = 7, now=None) -> list[dict]:
+    """Tickets that reached done or in review in the last `days`: the positives to lead with.
+    One row per ticket, at the furthest it got."""
+    cutoff_at = (now or datetime.now(UTC)) - timedelta(days=days)
+    best: dict[tuple, dict] = {}
+    for t in tickets(db, project_ids):
+        for step in t["history"]:
+            if step["state"] in ("done", "in review") and step["at"] >= cutoff_at:
+                w = {
+                    "tracker_id": t["tracker_id"],
+                    "project": t["project"],
+                    "state": step["state"],
+                    "at": step["at"],
+                }
+                k = (w["project"], w["tracker_id"])
+                cur = best.get(k)
+                if cur is None or (w["state"] == "done", w["at"]) > (
+                    cur["state"] == "done",
+                    cur["at"],
+                ):
+                    best[k] = w
+    return sorted(best.values(), key=lambda w: w["at"], reverse=True)
+
+
+def set_title(db: Session, p: Project, tracker_id: str, title: str) -> None:
+    t = db.scalar(select(Ticket).where(Ticket.project_id == p.id, Ticket.tracker_id == tracker_id))
+    if t is None:
+        db.add(Ticket(project_id=p.id, tracker_id=tracker_id, title=title))
+    else:
+        t.title = title
+
+
+def titles(db: Session, project_ids: list[int]) -> dict[tuple[int, str], str]:
+    return {
+        (t.project_id, t.tracker_id): t.title
+        for t in db.scalars(select(Ticket).where(Ticket.project_id.in_(project_ids or [0])))
+    }
+
+
+# ---- questions ----------------------------------------------------------------------------
+
+
+def record_question(
+    db: Session, name: str, *, text: str, source: str, tracker_id: str = "", ask: str = ""
+) -> Question:
+    """A question to take into conversations, until it's ticked off."""
+    free_text("questions", "questions")
+    text = " ".join((text or "").split())
+    if not text:
+        raise WriteRefused("The question is empty.")
+    check_text("question", text, limit=settings().question_max)
+    ask = " ".join((ask or "").split())
+    if ask:
+        check_text("ask", ask, limit=80)
+    tid = _tracker_id(tracker_id, required=False)
+    check_cap(db)
+    p = find(db, name)
+    q = Question(project=p, tracker_id=tid, text=text, ask=ask or None, source=source)
+    db.add(q)
+    log(db, source, "question", p.name, tid or "")
+    return q
+
+
+def answer_question(db: Session, question_id: int, *, answer: str = "", source: str) -> Question:
+    q = db.get(Question, int(question_id))
+    if q is None:
+        raise WriteRefused(f"No question #{question_id}.")
+    if q.answered_at is not None:
+        raise WriteRefused(f"Question #{q.id} is already ticked off.")
+    answer = " ".join((answer or "").split())
+    if answer:
+        check_text("answer", answer, limit=settings().question_max)
+    check_cap(db)
+    q.answered_at, q.answer, q.answered_by = datetime.now(UTC), answer or None, source
+    log(db, source, "answered", q.project.name, f"question {q.id}")
+    return q
+
+
+def open_questions(db: Session, project_ids: list[int]) -> list[dict]:
+    return [
+        {
+            "id": q.id,
+            "project": q.project.name,
+            "tracker_id": q.tracker_id,
+            "question": q.text,
+            "ask": q.ask,
+            "asked": q.created_at,
+        }
+        for q in db.scalars(
+            select(Question)
+            .where(Question.project_id.in_(project_ids or [0]), Question.answered_at.is_(None))
+            .order_by(Question.created_at, Question.id)
+        )
+    ]
+
+
+def answered_questions(db: Session, project_ids: list[int], limit: int = 20) -> list[dict]:
+    """Questions ticked off, newest first, with the answer if one was given."""
+    return [
+        {
+            "id": q.id,
+            "project": q.project.name,
+            "tracker_id": q.tracker_id,
+            "question": q.text,
+            "answer": q.answer,
+            "answered": q.answered_at,
+        }
+        for q in db.scalars(
+            select(Question)
+            .where(Question.project_id.in_(project_ids or [0]), Question.answered_at.is_not(None))
+            .order_by(Question.answered_at.desc(), Question.id.desc())
+            .limit(limit)
+        )
+    ]
+
+
+# ---- the spoken draft ---------------------------------------------------------------------
+
+#: How a move is said out loud.
+SPOKEN = {
+    "done": "done",
+    "in review": "sent to review",
+    "in progress": "in progress",
+    "started": "started",
+    "blocked": "blocked",
+    "todo": "back on the to-do list",
+}
+
+
+def say(t: dict, titles_by: dict, said: set | None = None) -> str:
+    """A ticket as it's spoken: "ABC-42, Migrate billing to the new API" the first time, just
+    "ABC-42" after that, so the standup stays short."""
+    tid = t["tracker_id"]
+    key = (t.get("project"), tid)  # ticket ids are only unique per project
+    if said is not None and key in said:
+        return tid
+    title = short_title(t.get("title") or titles_by.get(key), settings().title_words)
+    if said is not None:
+        said.add(key)
+    return f"{tid}, {title}" if title else tid
+
+
+def draft(db: Session, client: str, today: date | None = None) -> dict:
+    """The standup for `today`, written from what Ledger holds, short enough to say in under a
+    minute. Plain code, no model.
+
+    Wins: done or sent to review on the last working day. Yesterday: the tickets with the most
+    time, with roughly how long. Today: a review to follow up, the ticket in progress, what's up
+    next. Blockers: blocked tickets, or None."""
+    from . import timetrack
+
+    s = settings()
+    tz = _tz()
+    today = today or datetime.now(tz).date()
+    facts = standup(db, client, today)
+    name = client_name(db, client)
+    mine = [p for p in projects(db) if p.client == name]
+    tix = tickets(db, [p.id for p in mine])
+    by = {(t["project"], t["tracker_id"]): t.get("title") for t in tix}
+    moved = {(m["project"], m["tracker_id"]): m for m in facts["moved"]}
+    said: set = set()
+    ids = [p.id for p in mine]
+    pid = {p.name: p.id for p in mine}
+    lines = latest_lines(db, ids)
+
+    def line(project: str, tid: str) -> dict:
+        return lines.get((pid.get(project), tid), {})
+
+    def sentence(text: str) -> str:
+        text = text.strip()
+        return text if text.endswith((".", "!", "?")) else text + "."
+
+    # What sessions said happened (one plain sentence per change) is the standup; Ledger's own
+    # wording (states, rough time) is only a fallback where no session said anything.
+    wins_ = []
+    for m in facts["moved"]:
+        if m["to"] in ("done", "in review"):
+            what = m.get("update") or SPOKEN.get(m["to"], m["to"])
+            wins_.append(f"{say(m, by, said)}: {sentence(what)}")
+    wins_ = wins_[: s.standup_wins]
+    yesterday: list[str] = []
+    covered: set = set()
+    if facts["day"]:
+        spent = timetrack.day(db, name, date.fromisoformat(facts["day"]))["totals"]
+        for (project, tid), minutes in [x for x in spent if x[0][1]][: s.standup_yesterday]:
+            m = moved.get((project, tid))
+            covered.add((project, tid))
+            who = say({"tracker_id": tid, "project": project}, by, said)
+            if m and m.get("update") and m["to"] not in ("done", "in review"):
+                yesterday.append(f"{who}: {sentence(m['update'])}")
+            elif m and m["to"] in ("done", "in review"):
+                continue  # already a win
+            else:
+                change = f", {SPOKEN.get(m['to'], m['to'])}" if m else ""
+                yesterday.append(f"{who}: {about(minutes)}{change}.")
+    for m in facts["moved"]:  # moved with an update but no time in a session
+        k = (m["project"], m["tracker_id"])
+        if k not in covered and m.get("update") and m["to"] not in ("done", "in review"):
+            yesterday.append(f"{say(m, by, said)}: {sentence(m['update'])}")
+    yesterday = yesterday[: s.standup_yesterday]
+    if not yesterday:
+        yesterday = [
+            f"{say(m, by, said)}: {SPOKEN.get(m['to'], m['to'])}."
+            for m in facts["moved"]
+            if m["to"] not in ("done", "in review")
+        ][: s.standup_yesterday]
+    if not yesterday and not wins_ and facts.get("previous_notes"):
+        yesterday = [facts["previous_notes"]["today"]]
+    plan = [t for t in tix if t["state"] == "in review"][:1]
+    plan += sorted(
+        (t for t in tix if t["state"] in ("in progress", "started")),
+        key=lambda t: t["touched"],
+        reverse=True,
+    )[:1]
+    plan += [t for t in tix if t["state"] == "todo"][:1]
+    today_lines = []
+    for t in plan[: s.standup_today]:
+        nxt = line(t["project"], t["tracker_id"]).get("next")
+        canned = {"in review": "follow up on the review", "todo": "up next"}.get(
+            t["state"], "keep going"
+        )
+        today_lines.append(f"{say(t, by, said)}: {sentence(nxt or canned)}")
+    blockers = []
+    for t in tix:
+        if t["state"] == "blocked":
+            why = line(t["project"], t["tracker_id"]).get("update")
+            who = say(t, by, said)
+            blockers.append(f"{who}: {sentence(why)}" if why else f"{who} is blocked.")
+    return {
+        "day": today.isoformat(),
+        "covers": facts["day"],
+        "wins": "\n".join(wins_),
+        "yesterday": "\n".join(yesterday),
+        "today": "\n".join(today_lines),
+        "blockers": "\n".join(blockers) or "None.",
+        "details": "",
+    }
+
+
+def cutoff(today: date) -> datetime:
+    hh, mm = (int(x) for x in settings().standup_cutoff.split(":"))
+    return datetime.combine(today, datetime.min.time(), tzinfo=_tz()).replace(hour=hh, minute=mm)
+
+
+def is_standup_day(day: date) -> bool:
+    return day.weekday() in settings().weekday_numbers()
+
+
+def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
+    """What the today view and standup() show for today: the saved notes if there are any;
+    otherwise the live draft. On a standup day past the cutoff, the draft is saved as the day's
+    notes (it's what was said), so it stops changing."""
+    tz = _tz()
+    now = now or datetime.now(tz)
+    today = now.astimezone(tz).date()
+    name = client_name(db, client)
+    saved = db.scalar(
+        select(StandupNote).where(StandupNote.client == name, StandupNote.day == today)
+    )
+    if saved:
+        return {"state": "saved", "notes": saved}
+    d = draft(db, name, today)
+    if is_standup_day(today) and now >= cutoff(today) and settings().free_text("standup_notes"):
+        n = StandupNote(
+            client=name,
+            day=today,
+            yesterday=d["yesterday"],
+            today=d["today"],
+            blockers=d["blockers"],
+            wins=d["wins"],
+            details="",
+            saved_by=f"ledger (draft at {settings().standup_cutoff})",
+        )
+        try:
+            with db.begin_nested():  # two reads at the cutoff: the second finds the first's
+                db.add(n)
+        except IntegrityError:
+            again = db.scalar(
+                select(StandupNote).where(StandupNote.client == name, StandupNote.day == today)
+            )
+            return {"state": "saved", "notes": again}
+        return {"state": "frozen", "notes": n}
+    return {
+        "state": "draft",
+        "draft": d,
+        "until": cutoff(today) if is_standup_day(today) else None,
+    }

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} · {{ settings().title }}{% endblock %}
+{% block header %}
+<div class="head">
+  <div class="clients"><a class="client on" href="/projects?client={{ client|urlencode }}">{{ client }}</a></div>
+  <h1>{{ p.name }}</h1>
+  <p class="sub">P{{ p.priority }}{% if p.status != "active" %} · {{ p.status }}{% endif %}{% if p.next_step %} · next: {{ p.next_step }}{% endif %}</p>
+</div>
+{% endblock %}
+{% block body %}
+{% if note %}<p class="card">{{ note }}</p>{% endif %}
+{% if decisions %}<section class="card">
+  <h2>Decisions to post</h2>
+  <div class="rows">{% for d in decisions %}<div class="row"><span class="tid">{{ d.tracker_id }}</span><span>{{ d.decision }}</span><span class="meta">decided {{ d.decided|when }}</span></div>{% endfor %}</div>
+</section>{% endif %}
+{% if questions %}<section class="card">
+  <h2>Questions to take in</h2>
+  {% for q in questions %}{% include "_question.html" %}{% endfor %}
+</section>{% endif %}
+{% if answered %}<section class="card"><details>
+  <summary><strong>Answered questions</strong> <span class="count">{{ answered|length }}</span></summary>
+  <div class="rows">{% for q in answered %}<div class="row"><span class="tid">{{ q.tracker_id or "" }}</span><span>{{ q.question }}{% if q.answer %}<br><strong>{{ q.answer }}</strong>{% endif %}</span><span class="meta">{{ q.answered|ago(now) }} ago</span></div>{% endfor %}</div>
+</details></section>{% endif %}
+<section class="card">
+  <div class="section-title"><h2>Tickets</h2><span class="count">{{ tickets|length }}</span></div>
+  {% if tickets %}<div class="rows">{% for t in tickets %}
+    <div class="row"><span class="tid">{{ t.tracker_id }}</span>
+      <span>{% if t.title %}{{ t.title }} {% endif %}<span class="st {{ t.state|replace(' ', '-') }}">{{ t.state }}</span>
+        {% if t.history|length > 1 %}<span class="timeline">{% for h in t.history %}<span>{{ h.state }} {{ h.at|when }}</span>{% if not loop.last %}<span>→</span>{% endif %}{% endfor %}</span>{% endif %}</span>
+      <span class="meta">{{ t.state }} for {{ t.since|ago(now) }}</span></div>
+  {% endfor %}</div>{% else %}<p class="why">No tickets yet. Sessions add them with each handoff.</p>{% endif %}
+</section>
+<section class="card">
+  <details><summary><strong>Settings</strong> <span class="why">client, folders, priority, status, next step</span></summary>
+  <form method="post" action="/projects/{{ p.name|urlencode }}/settings" class="stack" style="margin-top:12px">
+    <label for="m-client">Client</label><input id="m-client" name="client" value="{{ p.client or '' }}">
+    <label for="m-dirs">Folders</label><input id="m-dirs" name="dirs" value="{{ (p.dirs or [])|join(', ') }}" placeholder="repo folder names, comma-separated">
+    <label for="m-prio">Priority</label><input id="m-prio" name="priority" type="number" min="1" max="5" value="{{ p.priority }}">
+    <label for="m-status">Status</label><select id="m-status" name="status">{% for s in ("active", "parked") %}<option {{ "selected" if p.status == s }}>{{ s }}</option>{% endfor %}</select>
+    <label for="m-next">Next step</label><input id="m-next" name="next_step" maxlength="{{ settings().next_step_max }}" value="{{ p.next_step or '' }}">
+    <button type="submit">Save</button>
+  </form></details>
+</section>
+{% endblock %}

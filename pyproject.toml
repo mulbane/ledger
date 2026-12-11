@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ledger"
+version = "0.1.0"
+description = "A work ledger for your AI coding sessions: handoffs, decisions, questions, standups and time per ticket, over MCP."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "jinja2>=3.1",
+    "SQLAlchemy>=2.0.30,<3",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "typer>=0.12",
+    "mcp>=2.2,<3",
+    "httpx>=0.27",
+    "PyJWT[crypto]>=2.8",
+    "argon2-cffi>=23.1",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+mariadb = ["PyMySQL>=1.1"]
+dev = ["pytest>=8.2", "ruff==0.17.7", "psycopg[binary]>=3.2", "PyMySQL>=1.1"]
+
+[project.scripts]
+ledger = "ledger.cli:app"
+
+[project.urls]
+Source = "https://github.com/mulbane/ledger"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"ledger" = ["snippets/*.snippet"]
+"ledger.web" = ["templates/*.html"]
+"ledger.migrations" = ["script.py.mako"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/ledger/sources/claude_code.py" = ["E501"]
+"src/ledger/connect.py" = ["E501"]

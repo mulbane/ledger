@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{# A client's projects in priority order, and the form to add one. #}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}<h1>Projects</h1>
+<p class="sub">{{ rows|length }} project{{ "s" if rows|length != 1 }}, in priority order.</p></div>
+{% endblock %}
+{% block body %}
+{% if note %}<p class="card">{{ note }}</p>{% endif %}
+{% if rows %}<section class="card">
+  {% for r in rows %}{% set p = r.p %}
+  <div class="proj">
+    <div class="prio">P{{ p.priority }}</div>
+    <div>
+      <a class="name" href="/projects/{{ p.name|urlencode }}">{{ p.name }}</a>{% if p.status != "active" %} <span class="why">· {{ p.status }}</span>{% endif %}
+      {% if p.next_step %}<div class="why">Next: {{ p.next_step }}</div>{% endif %}
+      {% if r.open %}<div class="tix">{% for t in r.open %}<span><span class="tid">{{ t.tracker_id }}</span> <span class="st {{ t.state|replace(' ', '-') }}">{{ t.state }}</span></span>{% endfor %}</div>{% endif %}
+    </div>
+    <div class="meta why" style="text-align:right">{% if r.touched %}touched {{ r.touched|ago(now) }} ago{% else %}not started{% endif %}{% if r.done %}<br>{{ r.done }} done{% endif %}{% if r.decisions %}<br><strong>{{ r.decisions }} to post</strong>{% endif %}</div>
+  </div>
+  {% endfor %}
+</section>{% endif %}
+<section class="card" id="add">
+  <details {{ "open" if not rows }}><summary><strong>Add project</strong> <span class="why">name, client, folders, priority</span></summary>
+  <form method="post" action="/projects" class="stack" style="margin-top:12px">
+    <label for="a-name">Name</label><input id="a-name" name="name" maxlength="100" required placeholder="e.g. billing-api">
+    <label for="a-client">Client</label><input id="a-client" name="client" maxlength="100" list="a-clients" value="{{ client if client and client in clients else '' }}" placeholder="who the work is for (optional)">
+    <datalist id="a-clients">{% for c in clients %}<option value="{{ c }}">{% endfor %}</datalist>
+    <label for="a-dirs">Folders</label><input id="a-dirs" name="dirs" placeholder="repo folder names, comma-separated">
+    <span class="why">Session time is matched to the project by these folder names.</span>
+    <label for="a-prio">Priority</label><input id="a-prio" name="priority" type="number" min="1" max="5" value="3">
+    <span class="why">1 is the most important, 5 the least. Today lists work in this order.</span>
+    <button type="submit" class="primary">Add project</button>
+  </form></details>
+</section>
+{% endblock %}
