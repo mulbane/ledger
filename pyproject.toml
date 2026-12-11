@@ -28,7 +28,7 @@ dependencies = [
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2"]
 mariadb = ["PyMySQL>=1.1"]
-dev = ["pytest>=8.2", "ruff==0.17.7", "psycopg[binary]>=3.2", "PyMySQL>=1.1"]
+dev = ["pytest>=9.2.0", "ruff==0.17.7", "psycopg[binary]>=3.2", "PyMySQL>=1.1"]
 
 [project.scripts]
 ledger = "ledger.cli:app"
