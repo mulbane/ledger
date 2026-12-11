@@ -39,7 +39,7 @@ jobs:
       DOCKER_BUILD_SUMMARY: "false"
       MIRROR_REGISTRY: ${{ secrets.MIRROR_REGISTRY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Work out the tags
         id: tags
