@@ -55,7 +55,7 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   standup. See [standups](docs/standups.md).
 - **Time per ticket** from session activity, rounded to billable steps, with corrections and meetings.
   See [time tracking](docs/time-tracking.md).
-- **Several clients.** Projects belong to clients, and every page shows one client at a time.
+- **Several clients.** Projects belong to clients, and every page shows one client at a time, or all of them together on Today, Time and the week, with a subtotal per client.
 
 ## Your data
 

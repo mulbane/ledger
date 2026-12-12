@@ -424,3 +424,73 @@ def test_today_can_go_back_a_day(board):
     assert "Shipped the retries." in past, "the saved standup"
     assert ">45m<" in past and "Today →" in past
     assert "location.reload()" not in past, "an earlier day doesn't need refreshing"
+
+
+def test_all_clients_together_on_today_time_and_the_week(board):
+    """#11: one day's time across clients, each row labelled, a subtotal per client and the
+    grand total; standups and Toggl stay per client."""
+    from zoneinfo import ZoneInfo
+
+    import pytest
+
+    from ledger import timetrack
+
+    tz = ZoneInfo(config.settings().timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=1)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "data-pipeline", client="Globex", dirs=["data-pipeline"])
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=60), "ACME-1")
+        timetrack.add_entry(
+            db,
+            "data-pipeline",
+            t0 + timedelta(hours=2),
+            t0 + timedelta(hours=2, minutes=30),
+            "GLX-2",
+        )
+        view = timetrack.day(db, timetrack.ALL, d)
+        assert view["minutes"] == 90
+        assert dict(view["by_client"]) == {"Acme Robotics": 60, "Globex": 30}
+        assert view["toggl"] is None, "Toggl is per client"
+        with pytest.raises(service.WriteRefused, match="one client"):
+            timetrack.mark_entered(db, timetrack.ALL, d, source="mcp")
+    q = "client=All clients"
+    one = board.get("/time?client=Acme Robotics").text
+    assert 'client=All%20clients">All</a>' in one, "the All chip"
+    page = board.get(f"/time?{q}").text
+    assert "Acme Robotics · billing-api" in page and "Globex · data-pipeline" in page
+    assert "Not in Toggl yet" not in page and "1h 30m" in page
+    assert '>Acme Robotics</span><span class="meta">1h 00m' in page
+    today = board.get(f"/?{q}").text
+    assert "Total today" in today and ">Globex</span>" in today and "<h2>Standup</h2>" not in today
+    week = board.get(f"/time-week?of={d.isoformat()}&{q}").text
+    assert "Total this week</span><span>1h 30m" in week and "not in Toggl" not in week
+    projects = board.get(f"/projects?{q}").text
+    assert 'client=All%20clients">All</a>' not in projects, "All is for Today, Time and the week"
+
+
+def test_all_clients_is_exactly_the_sum_of_each_client(board):
+    """Switching straight from one client's session to another's must not move time between
+    them in the All view: each client is computed on its own, then added up."""
+    from zoneinfo import ZoneInfo
+
+    from ledger import timetrack
+
+    tz = ZoneInfo(config.settings().timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=15)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "data-pipeline", client="Globex", dirs=["data-pipeline"])
+        pairs = [("billing-api", "feature/acme-3-x"), ("data-pipeline", "feature/glx-4-y")] * 4
+        for i, (folder, branch) in enumerate(pairs):
+            at = t0 + timedelta(minutes=7 * i)
+            for ev, when in (("prompt", at), ("stop", at + timedelta(minutes=1))):
+                timetrack.record(
+                    db, dir=folder, branch=branch, session_id=f"s{i}", event=ev, at=when
+                )
+        each = {c: timetrack.day(db, c, d)["minutes"] for c in ("Acme Robotics", "Globex")}
+        view = timetrack.day(db, timetrack.ALL, d)
+    assert view["minutes"] == sum(each.values())
+    assert dict(view["by_client"]) == {c: m for c, m in each.items() if m}

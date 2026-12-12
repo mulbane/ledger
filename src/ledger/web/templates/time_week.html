@@ -13,7 +13,7 @@
   <h2>Days</h2>
   <div class="rows">{% for d in w.days %}
     <div class="row"><span><a href="/time/{{ d.day }}?client={{ client|urlencode }}">{{ d.day.strftime("%a %b %-d") }}</a></span>
-      <span>{% if settings().toggl %}{% if d.toggl %}{% if d.toggl.changed %}<span class="st blocked">changed since entered</span>{% else %}<span class="st done">in Toggl</span>{% endif %}{% elif d.minutes %}<span class="st started">not in Toggl</span>{% endif %}{% endif %}{% if d.proposals %} <span class="why">{{ d.proposals }} proposal{{ "s" if d.proposals != 1 }} to review</span>{% endif %}</span>
+      <span>{% if settings().toggl and client != ALL %}{% if d.toggl %}{% if d.toggl.changed %}<span class="st blocked">changed since entered</span>{% else %}<span class="st done">in Toggl</span>{% endif %}{% elif d.minutes %}<span class="st started">not in Toggl</span>{% endif %}{% endif %}{% if d.proposals %} <span class="why">{{ d.proposals }} proposal{{ "s" if d.proposals != 1 }} to review</span>{% endif %}</span>
       <span class="meta"><strong>{{ hm(d.minutes) if d.minutes else "" }}</strong></span></div>
   {% endfor %}</div>
   <div class="total"><span>Total this week</span><span>{{ hm(w.minutes) }}</span></div>
@@ -23,6 +23,7 @@
   {% for (proj, tid), m in w.totals %}<div class="row"><span class="tid">{{ tid or "" }}</span><span>{% if not tid %}{{ w.untracked.get(proj) or "No ticket" }}{% else %}{{ titles.get((name_to_id.get(proj), tid)) or "" }}{% endif %} <span class="why">{{ proj }}</span></span><span class="meta"><strong>{{ hm(m) }}</strong></span></div>
   {% else %}<p class="why">Nothing this week.</p>{% endfor %}
   {% if w.totals %}<div class="total"><span>Total this week</span><span>{{ hm(w.minutes) }}</span></div>{% endif %}
+  {% if client == ALL and w.by_client|length > 1 %}{% for cl, m in w.by_client %}<div class="row"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}
 </section>
 </div>
 {% endblock %}

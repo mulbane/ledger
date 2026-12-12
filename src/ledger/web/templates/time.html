@@ -51,11 +51,11 @@ function correct(d) {  // values arrive as data attributes: any name is safe
 </section>{% endif %}
 <section class="card">
   <div class="section-title"><h2>Time</h2>
-    <span class="why">{% if settings().toggl %}{% if v.toggl %}{% if v.toggl.changed %}<strong>Changed since it was entered in Toggl</strong> ({{ v.toggl.entered_at|when }}){% else %}In Toggl since {{ v.toggl.entered_at|when }}{% endif %}{% elif v.rows %}Not in Toggl yet{% endif %}{% endif %}</span></div>
+    <span class="why">{% if settings().toggl and client != ALL %}{% if v.toggl %}{% if v.toggl.changed %}<strong>Changed since it was entered in Toggl</strong> ({{ v.toggl.entered_at|when }}){% else %}In Toggl since {{ v.toggl.entered_at|when }}{% endif %}{% elif v.rows %}Not in Toggl yet{% endif %}{% endif %}</span></div>
   {% for r in v.rows %}
   <div class="time-row">
     <span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span>
-    <span>{% if r.tracker_id %}<span class="tid">{{ r.tracker_id }}</span>{% if titles.get((r.project_id, r.tracker_id)) %} {{ titles.get((r.project_id, r.tracker_id)) }}{% endif %}{% elif not r.note %}<span class="why">No ticket{% if r.branch %} · on {% if r.branch == "another branch" %}a branch without one{% else %}<code>{{ r.branch }}</code>{% endif %}{% endif %}</span>{% endif %}{% if r.note %} <span class="why">{{ r.note }}</span>{% endif %}{% if (v.rows|map(attribute="project")|unique|list|length) > 1 %}<br><span class="kind">{{ r.project }}</span>{% endif %}
+    <span>{% if r.tracker_id %}<span class="tid">{{ r.tracker_id }}</span>{% if titles.get((r.project_id, r.tracker_id)) %} {{ titles.get((r.project_id, r.tracker_id)) }}{% endif %}{% elif not r.note %}<span class="why">No ticket{% if r.branch %} · on {% if r.branch == "another branch" %}a branch without one{% else %}<code>{{ r.branch }}</code>{% endif %}{% endif %}</span>{% endif %}{% if r.note %} <span class="why">{{ r.note }}</span>{% endif %}{% if client == ALL %}<br><span class="kind">{{ r.client }} · {{ r.project }}</span>{% elif (v.rows|map(attribute="project")|unique|list|length) > 1 %}<br><span class="kind">{{ r.project }}</span>{% endif %}
       {% if r.kind == "entry" %}<br><span class="kind">entered by hand</span>{% endif %}</span>
     <span class="dur">{{ hm(r.minutes) }}</span>
     <span>{% if r.kind == "entry" %}<form method="post" action="/time/entries/{{ r.id }}/delete"><input type="hidden" name="client" value="{{ client }}"><button type="submit" class="small">Remove</button></form>{% else %}<button type="button" class="small" data-start="{{ r.start|hhmm }}" data-end="{{ r.end|hhmm }}" data-project="{{ r.project }}" data-ticket="{{ r.tracker_id or '' }}" onclick="correct(this.dataset)">Correct</button>{% endif %}</span>
@@ -83,6 +83,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
   {% for (proj, tid), m in v.totals %}<div class="row"><span class="tid">{{ tid or "" }}</span><span>{% if tid %}{{ titles.get((name_to_id[proj], tid)) or "" }}{% else %}{{ v.untracked.get(proj) or "No ticket" }}{% endif %}{% if (v.rows|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ proj }}</span>{% endif %}</span><span class="meta"><strong>{{ hm(m) }}</strong></span></div>
   {% else %}<p class="why">Nothing yet.</p>{% endfor %}
   {% if v.totals %}<div class="total"><span>Total</span><span>{{ hm(v.minutes) }}</span></div>{% endif %}
+  {% if client == ALL and v.by_client|length > 1 %}{% for cl, m in v.by_client %}<div class="row"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}
 </section>
 {% if v.excluded %}<section class="card"><details>
   <summary><strong>Not billable</strong> <span class="why">{{ v.excluded|length }} stretch{{ "es" if v.excluded|length != 1 }}</span></summary>

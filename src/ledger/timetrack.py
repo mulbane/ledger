@@ -32,6 +32,8 @@ from .service import tracker_id as _tracker_id
 from .sources.claude_code import EVENTS
 
 NO_CLIENT = "No client"
+#: Every client at once: Today, Time and the week can show all of them together (#11).
+ALL = "All clients"
 BATCH_MAX = 2000
 
 
@@ -48,7 +50,14 @@ def _project_for(db: Session, folder: str) -> Project | None:
 
 
 def _mine(db: Session, client: str | None) -> list[Project]:
+    if client == ALL:
+        return list(projects(db))
     return [p for p in projects(db) if (p.client or NO_CLIENT) == (client or NO_CLIENT)]
+
+
+def mine(db: Session, client: str | None) -> list[Project]:
+    """The projects a page about `client` covers (every project for ALL)."""
+    return _mine(db, client)
 
 
 def record(
@@ -147,11 +156,14 @@ def day_bounds(d: date) -> tuple[datetime, datetime]:
 def day(db: Session, client: str | None, d: date) -> dict:
     """One day's time for a client: computed blocks (minus hand-entered time), entries, totals,
     and folders that matched no project."""
+    if client == ALL:
+        return _day_all(db, d)
     s = settings()
     start, end = day_bounds(d)
     mine = _mine(db, client)
     ids = {p.id for p in mine}
     names = {p.id: p.name for p in mine}
+    clients = {p.id: p.client or NO_CLIENT for p in mine}
     events = list(
         db.scalars(
             select(ActivityEvent).where(
@@ -197,6 +209,7 @@ def day(db: Session, client: str | None, d: date) -> dict:
         {
             "kind": "computed",
             "project": names[b.key[0]],
+            "client": clients[b.key[0]],
             "project_id": b.key[0],
             "tracker_id": b.key[1],
             "note": None,
@@ -210,6 +223,7 @@ def day(db: Session, client: str | None, d: date) -> dict:
             "kind": "entry",
             "id": t.id,
             "project": t.project.name,
+            "client": t.project.client or NO_CLIENT,
             "project_id": t.project_id,
             "tracker_id": t.tracker_id,
             "note": t.note,
@@ -269,7 +283,8 @@ def day(db: Session, client: str | None, d: date) -> dict:
         "possible": possible,
         "excluded": excluded,
         "imported": sum(1 for e in events if e.source == "import" and e.project_id in ids),
-        "toggl": toggl_status(db, client, d, rows) if s.toggl else None,
+        "toggl": toggl_status(db, client, d, rows) if s.toggl and client != ALL else None,
+        "by_client": _by_client(rows),
         "projects": sorted(mine, key=lambda p: (p.priority, p.name)),
     }
 
@@ -467,6 +482,49 @@ def rows_hash(rows: list[dict]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _by_client(rows: list[dict]) -> list[tuple[str, float]]:
+    """Minutes per client, most first."""
+    out: dict[str, float] = {}
+    for r in rows:
+        out[r["client"]] = out.get(r["client"], 0) + r["minutes"]
+    return sorted(out.items(), key=lambda kv: -kv[1])
+
+
+def _day_all(db: Session, d: date) -> dict:
+    """Every client's day, each computed on its own (as it's entered into a time tracker) and
+    put together: the All view is always exactly the sum of the clients."""
+    clients = sorted({p.client or NO_CLIENT for p in projects(db)})
+    views = [day(db, c, d) for c in clients]
+    if not views:
+        views = [day(db, None, d)]
+    rows = sorted((r for v in views for r in v["rows"]), key=lambda r: r["start"])
+    untracked: dict[str, str] = {}
+    for v in views:
+        untracked.update(v["untracked"])
+    return {
+        "day": d,
+        "client": ALL,
+        "rows": rows,
+        "totals": sorted((t for v in views for t in v["totals"]), key=lambda kv: -kv[1]),
+        "untracked": untracked,
+        "minutes": sum(v["minutes"] for v in views),
+        "exact_minutes": sum(v["exact_minutes"] for v in views),
+        "unassigned": views[0]["unassigned"],
+        "proposals": [p for v in views for p in v["proposals"]],
+        "possible": [p for v in views for p in v["possible"]],
+        "excluded": [x for v in views for x in v["excluded"]],
+        "imported": sum(v["imported"] for v in views),
+        "toggl": None,
+        "projects": sorted(
+            (p for v in views for p in v["projects"]), key=lambda p: (p.priority, p.name)
+        ),
+        "by_client": sorted(
+            ((c, v["minutes"]) for c, v in zip(clients, views, strict=False) if v["minutes"]),
+            key=lambda kv: -kv[1],
+        ),
+    }
+
+
 def toggl_status(db: Session, client: str | None, d: date, rows: list[dict]) -> dict | None:
     t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
     if t is None:
@@ -486,6 +544,8 @@ def mark_entered(
     proposals) is refused unless the user said to enter it as it is (`settled`)."""
     if not settings().toggl:
         raise WriteRefused("The Toggl flow is switched off on this instance.")
+    if client == ALL:
+        raise WriteRefused("Enter one client's day at a time: name the client.")
     view = day(db, client, d)
     if not view["rows"]:
         raise WriteRefused("There's no time on that day to have entered.")
@@ -629,6 +689,7 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
     """Monday to Sunday: each day's total, whether it's in Toggl, and totals per ticket."""
     monday = any_day - timedelta(days=any_day.weekday())
     days, totals = [], {}
+    by_client: dict[str, float] = {}
     untracked: dict[str, list[str]] = {}
     for i in range(7):
         v = day(db, client, monday + timedelta(days=i))
@@ -642,6 +703,8 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
         )
         for k, mins in v["totals"]:
             totals[k] = totals.get(k, 0) + mins
+        for c, mins in v["by_client"]:
+            by_client[c] = by_client.get(c, 0) + mins
         for p, notes in v["untracked"].items():
             for n in notes.split(", "):
                 if n not in untracked.setdefault(p, []):
@@ -652,4 +715,5 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
         "minutes": sum(d["minutes"] for d in days),
         "totals": sorted(totals.items(), key=lambda kv: -kv[1]),
         "untracked": {p: ", ".join(n) for p, n in untracked.items()},
+        "by_client": sorted(by_client.items(), key=lambda kv: -kv[1]),
     }

@@ -1,2 +1,4 @@
-{# The client this page is about. A switch only when there's more than one. #}
-{% if client %}<div class="clients">{% if client_names|length > 1 %}{% for c in client_names %}<a class="client {{ 'on' if c == client }}" href="?client={{ c|urlencode }}">{{ c }}</a>{% endfor %}{% else %}<span class="client on">{{ client }}</span>{% endif %}</div>{% endif %}
+{# The client this page is about. A switch only when there's more than one; Today, Time and the
+   week also offer All (every client together), and keep the day or week you're on. #}
+{% set keep = "" %}{% if request.query_params.get("day") %}{% set keep = "day=" ~ request.query_params.get("day") ~ "&" %}{% elif request.query_params.get("of") %}{% set keep = "of=" ~ request.query_params.get("of") ~ "&" %}{% endif %}
+{% if client %}<div class="clients">{% if client_names|length > 1 %}{% for c in client_names %}<a class="client {{ 'on' if c == client }}" href="?{{ keep }}client={{ c|urlencode }}">{{ c }}</a>{% endfor %}{% if page in ("home", "time") %}<a class="client {{ 'on' if client == ALL }}" href="?{{ keep }}client={{ ALL|urlencode }}">All</a>{% endif %}{% else %}<span class="client on">{{ client }}</span>{% endif %}</div>{% endif %}

@@ -67,6 +67,7 @@ templates.env.filters["hhmm"] = _hhmm
 templates.env.filters["ago"] = _ago
 templates.env.filters["short_title"] = lambda t: short_title(t, settings().title_words)
 templates.env.globals["settings"] = settings
+templates.env.globals["ALL"] = timetrack.ALL
 
 app = FastAPI(title="ledger", docs_url=None, redoc_url=None, openapi_url=None)
 app.middleware("http")(auth.middleware)
@@ -145,9 +146,13 @@ def _client_names(db) -> list[str]:
     return sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
 
 
-def _pick_client(request: Request, db) -> tuple[str | None, list[str]]:
+def _pick_client(request: Request, db, *, allow_all: bool = False) -> tuple[str | None, list[str]]:
+    """The client a page is about. Today, Time and the week may show every client at once
+    (`?client=All clients`, offered when there's more than one)."""
     names = _client_names(db)
     wanted = (request.query_params.get("client") or "").strip().lower()
+    if allow_all and len(names) > 1 and wanted == timetrack.ALL.lower():
+        return timetrack.ALL, names
     chosen = next((n for n in names if n.lower() == wanted), names[0] if names else None)
     return chosen, names
 
@@ -180,9 +185,9 @@ def home(request: Request, day: str | None = None):
         if d < today:
             return _past_day(request, d, today, now, tz)
     with session() as db:
-        chosen, names = _pick_client(request, db)
+        chosen, names = _pick_client(request, db, allow_all=True)
         c = None
-        projs = [p for p in service.projects(db) if (p.client or timetrack.NO_CLIENT) == chosen]
+        projs = timetrack.mine(db, chosen)
         if projs:
             ids = [p.id for p in projs]
             pname = {p.id: p.name for p in projs}
@@ -243,7 +248,12 @@ def home(request: Request, day: str | None = None):
                                 "asks": asks.get(t["tracker_id"], []),
                             }
                         )
-            todays = work.todays_notes(db, chosen) if chosen != timetrack.NO_CLIENT else None
+            # Standups are per client: none on the All view.
+            todays = (
+                work.todays_notes(db, chosen)
+                if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
+                else None
+            )
             before = work.is_standup_day(today) and now < work.cutoff(today)
             focus_ids = {t["tracker_id"] for t in focus}
             c = {
@@ -251,6 +261,7 @@ def home(request: Request, day: str | None = None):
                 "now": current,
                 "timeline": timeline,
                 "today_minutes": v["minutes"],
+                "by_client": v["by_client"],
                 "focus": focus,
                 "todays": todays,
                 "notes": todays.get("notes") if todays else None,
@@ -287,8 +298,8 @@ def _past_day(request: Request, d: date, today: date, now: datetime, tz):
 
     start, end = timetrack.day_bounds(d)
     with session() as db:
-        chosen, names = _pick_client(request, db)
-        projs = [p for p in service.projects(db) if (p.client or timetrack.NO_CLIENT) == chosen]
+        chosen, names = _pick_client(request, db, allow_all=True)
+        projs = timetrack.mine(db, chosen)
         ids = [p.id for p in projs]
         title = work.titles(db, ids)
         v = timetrack.day(db, chosen, d)
@@ -321,7 +332,13 @@ def _past_day(request: Request, d: date, today: date, now: datetime, tz):
             request,
             "home.html",
             page="home",
-            past={"moved": moved, "notes": notes, "timeline": timeline, "minutes": v["minutes"]},
+            past={
+                "moved": moved,
+                "notes": notes,
+                "timeline": timeline,
+                "minutes": v["minutes"],
+                "by_client": v["by_client"],
+            },
             c=None,
             today=d,
             real_today=today,
@@ -578,7 +595,7 @@ def time_page(request: Request, day: str | None = None, note: str = ""):
     matched nothing."""
     d = _day(day)
     with session() as db:
-        chosen, names = _pick_client(request, db)
+        chosen, names = _pick_client(request, db, allow_all=True)
         view = timetrack.day(db, chosen, d)
         pids = [p.id for p in view["projects"]]
         return _page(
@@ -616,7 +633,7 @@ def time_week_page(request: Request, of: str | None = None):
     """A client's week: each day's total and whether it's been entered yet."""
     d = _day(of)
     with session() as db:
-        chosen, names = _pick_client(request, db)
+        chosen, names = _pick_client(request, db, allow_all=True)
         w = timetrack.week(db, chosen, d)
         return _page(
             request,
