@@ -494,3 +494,27 @@ def test_all_clients_is_exactly_the_sum_of_each_client(board):
         view = timetrack.day(db, timetrack.ALL, d)
     assert view["minutes"] == sum(each.values())
     assert dict(view["by_client"]) == {c: m for c, m in each.items() if m}
+
+
+def test_pages_open_on_the_last_client_picked_or_the_most_recent_work(board):
+    """#14: not whichever client comes first alphabetically."""
+    from ledger import timetrack
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "data-pipeline", client="Globex", dirs=["data-pipeline"])
+        timetrack.record(db, dir="data-pipeline", branch="", session_id="s", event="prompt")
+    board.cookies.clear()
+    from conftest import signed_in
+    from ledger.web import auth  # noqa: F401  (signed-in session cookie is re-made below)
+
+    signed_in(board)
+    home = board.get("/").text
+    assert 'class="client on" href="?client=Globex"' in home, "the most recent work's client"
+    board.get("/?client=Acme Robotics")
+    assert 'class="client on" href="?client=Acme%20Robotics"' in board.get("/").text, "remembered"
+    assert 'class="client on" href="?client=Acme%20Robotics"' in board.get("/time").text
+    board.get("/time?client=All clients")
+    assert 'class="client on" href="?client=All%20clients">All' in board.get("/").text
+    projects = board.get("/projects").text
+    assert "All</a>" not in projects and "Acme Robotics" in projects, "All only where offered"

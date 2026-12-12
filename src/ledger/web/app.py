@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
@@ -106,7 +106,19 @@ def _page(request: Request, template: str, **ctx):
     else:
         ctx["refresh"] = False
     ctx.setdefault("needs_you", _needs_you())
-    return templates.TemplateResponse(request, template, ctx)
+    resp = templates.TemplateResponse(request, template, ctx)
+    # #14: remember the client picked in this browser, so pages open on it next time.
+    picked = request.query_params.get("client")
+    if request.method == "GET" and picked and ctx.get("client"):
+        resp.set_cookie(
+            CLIENT_COOKIE,
+            quote(ctx["client"]),
+            max_age=365 * 24 * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=settings().board_url.startswith("https://"),
+        )
+    return resp
 
 
 def _needs_you() -> int:
@@ -146,15 +158,46 @@ def _client_names(db) -> list[str]:
     return sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
 
 
+CLIENT_COOKIE = "ledger_client"
+
+
 def _pick_client(request: Request, db, *, allow_all: bool = False) -> tuple[str | None, list[str]]:
-    """The client a page is about. Today, Time and the week may show every client at once
-    (`?client=All clients`, offered when there's more than one)."""
+    """The client a page is about: the one asked for (`?client=`), else the last one picked in
+    this browser, else the client of the most recent session activity, else the first.
+    Today, Time and the week may show every client at once (`?client=All clients`, offered
+    when there's more than one)."""
     names = _client_names(db)
-    wanted = (request.query_params.get("client") or "").strip().lower()
-    if allow_all and len(names) > 1 and wanted == timetrack.ALL.lower():
-        return timetrack.ALL, names
-    chosen = next((n for n in names if n.lower() == wanted), names[0] if names else None)
-    return chosen, names
+    lower = {n.lower(): n for n in names}
+    candidates = [
+        (request.query_params.get("client") or "").strip(),
+        unquote(request.cookies.get(CLIENT_COOKIE, "")).strip(),
+    ]
+    for wanted in candidates:
+        if not wanted:
+            continue
+        if wanted.lower() == timetrack.ALL.lower():
+            if allow_all and len(names) > 1:
+                return timetrack.ALL, names
+            continue
+        if wanted.lower() in lower:
+            return lower[wanted.lower()], names
+    recent = _recent_client(db)
+    return (recent if recent in names else (names[0] if names else None)), names
+
+
+def _recent_client(db) -> str | None:
+    """The client of the most recent session activity on any project."""
+    from ..models import Project
+
+    row = db.execute(
+        select(Project.client)
+        .join(ActivityEvent, ActivityEvent.project_id == Project.id)
+        .order_by(ActivityEvent.at.desc())
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    return row[0] or timetrack.NO_CLIENT
 
 
 def _day(value: str | None) -> date:
