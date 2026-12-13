@@ -54,6 +54,7 @@
 # "an internal hostname" = '\b[a-z0-9-]+\.corp\.example\b'
 
 # ---- time ---------------------------------------------------------------------------------
+# round_carry = false                     # carry each day's rounding leftover to the next day of the week
 # round_mode = "nearest"                 # nearest (fair: the day's total, shared out), up, down, or each
 # idle_minutes = 20                      # a gap longer than this after a reply ends a block
 # max_reply_minutes = 90                 # the longest one reply counts, from its prompt

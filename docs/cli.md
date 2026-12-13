@@ -20,7 +20,7 @@ ledger seed-demo                  # made-up demo data and a demo / demo user
 ledger client archive <name>      # a client you stopped working for: off Today/Time, read-only, kept under Past clients
 ledger client unarchive <name>    # bring it back (ledger client list shows both)
 ledger client tracker <name> --name Harvest --where "Acme workspace"   # where its time goes
-ledger client tracker <name> --round 6 --round-mode nearest            # how its time rounds
+ledger client tracker <name> --round 6 --round-mode nearest --carry    # how its time rounds
 ledger client parent <name> <parent>   # part of another client: counted in its views too (leave <parent> out to undo)
 ledger client standup <name> --days mon   # its own standup days ("none" for none, --default to undo)
                                   # --every 2 --start 2026-01-05: every other week from that meeting

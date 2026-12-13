@@ -338,6 +338,7 @@ def round_day(
     *,
     join_gap: int | None = None,
     drop_under_half: bool = True,
+    carry: float = 0,
 ) -> list[dict]:
     """A day's billable rows in whole `step`s, fairly.
 
@@ -349,7 +350,9 @@ def round_day(
        rounded total, which stays within one step of the exact time, and short stretches don't
        each round up. A stretch left with no steps isn't billed; its minutes went to the others.
     Rows marked `exact` (copied from a time tracker) keep their own minutes and aren't counted
-    in the rounding. Mode "each" is the old rule: each stretch to the nearest step on its own."""
+    in the rounding. Mode "each" is the old rule: each stretch to the nearest step on its own.
+    `carry`: minutes left over from earlier days (exact minus billed; negative when they billed
+    more), added before the day's total is rounded, so a week stays within one step."""
     if mode == "each":
         return to_quarters(rows, step, until, join_gap=join_gap, drop_under_half=drop_under_half)
     exact = [r for r in rows if r.get("exact")]
@@ -364,12 +367,22 @@ def round_day(
     worked = [r["minutes"] / step for r in joined]
     total = sum(worked)
     target = {"up": math.ceil, "down": math.floor}.get(mode, lambda x: math.floor(x + 0.5))(
-        round(total, 6)
+        round(total + carry / step, 6)
     )
+    target = max(0, target) if joined else 0
     steps = [int(w) for w in worked]
     order = sorted(range(len(joined)), key=lambda i: (-(worked[i] - steps[i]), i))
     for i in order[: max(0, target - sum(steps))]:
         steps[i] += 1
+    # Earlier days billed more than they worked: take steps back, smallest leftovers first.
+    for i in reversed(order):
+        if sum(steps) <= target:
+            break
+        if steps[i]:
+            steps[i] -= 1
+    # More owed than this day's stretches can hold whole: the biggest takes the rest.
+    if joined and sum(steps) < target:
+        steps[order[0]] += target - sum(steps)
     out: list[dict] = []
     for run, n in zip(joined, steps, strict=True):
         if n == 0:

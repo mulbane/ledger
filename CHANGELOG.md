@@ -4,6 +4,8 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- Rounding can carry each day's leftover minutes into the next day of the week (`round_carry`, or
+  `--carry` per client), so a week stays within one step of its exact time.
 - Scheduled sessions: an example runner for `claude -p` or `codex exec` with your own login
   (subscription or API key), prompts for a standup and a weekly time reconciliation that only
   proposes, and how to schedule them with cron, launchd or systemd and notice an expired login.

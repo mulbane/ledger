@@ -35,6 +35,8 @@
     <label for="t-mode">Rounding</label>
     <select id="t-mode" name="round_mode">{% for m, label in (("nearest", "fair: the day's total to the nearest step"), ("up", "up"), ("down", "down"), ("each", "each entry on its own")) %}<option value="{{ m }}" {{ "selected" if tracker.round_mode == m }}>{{ label }}</option>{% endfor %}</select>
     <span class="why">Fair rounding shares the day's rounded total out across its entries, so it stays within one step of the exact time and short entries don't each round up.</span>
+    <label><input type="checkbox" name="round_carry" {{ "checked" if tracker.round_carry }}> Carry each day's leftover minutes to the next day of the week</label>
+    <span class="why">So the week, not only each day, stays within one step of the exact time. Days already entered stay as they were entered.</span>
     <button type="submit">Save</button>
   </form></details>
 </section>{% endif %}

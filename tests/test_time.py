@@ -663,3 +663,45 @@ def test_a_day_entered_under_the_old_rounding_stays_as_entered(s, monkeypatch):
             )
         db.commit()
         assert timetrack.day(db, "Acme Robotics", other)["minutes"] == 60
+
+
+def test_carry_keeps_a_week_within_one_step(s):
+    """Five days of 67 minutes: each alone bills 60 (25 minutes lost by Friday); carried through
+    the week, the week bills within one step of its exact 335 minutes."""
+    from ledger import tracker
+
+    tz = ZoneInfo(s.timezone)
+    today = datetime.now(tz).date()
+    monday = today - timedelta(days=today.weekday() + 7)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        tracker.save(db, "Acme Robotics", name="Harvest", round_mode="nearest")
+        for i in range(5):
+            a = datetime.combine(monday + timedelta(days=i), datetime.min.time(), tzinfo=tz)
+            a = a.replace(hour=9)
+            for j, (start, mins) in enumerate(((0, 40), (120, 27))):
+                b = a + timedelta(minutes=start)
+                sid = f"d{i}-{j}"
+                timetrack.record(
+                    db,
+                    dir="billing-api",
+                    branch="feature/abc-1",
+                    session_id=sid,
+                    event="UserPromptSubmit",
+                    at=b,
+                )
+                timetrack.record(
+                    db,
+                    dir="billing-api",
+                    branch="feature/abc-1",
+                    session_id=sid,
+                    event="Stop",
+                    at=b + timedelta(minutes=mins),
+                )
+        db.commit()
+        plain = timetrack.week(db, "Acme Robotics", monday)["minutes"]
+        tracker.save(db, "Acme Robotics", round_carry=True)
+        db.commit()
+        carried = timetrack.week(db, "Acme Robotics", monday)["minutes"]
+    assert plain == 300
+    assert abs(carried - 335) <= 7.5 and carried == 330

@@ -187,9 +187,21 @@ def day(db: Session, client: str | None, d: date) -> dict:
     return day_own(db, client, d)
 
 
-def day_own(db: Session, client: str | None, d: date) -> dict:
+def _carry_before(db: Session, client: str, d: date) -> float:
+    """Minutes left over from rounding earlier days of d's week (exact minus billed)."""
+    running = 0.0
+    k = d - timedelta(days=d.weekday())
+    while k < d:
+        v = day_own(db, client, k, carry=running)
+        running += v["exact_minutes"] - v["minutes"]
+        k += timedelta(days=1)
+    return running
+
+
+def day_own(db: Session, client: str | None, d: date, carry: float | None = None) -> dict:
     """One client's own day, without the clients that are part of it: what goes into its time
-    tracker."""
+    tracker. With the client's `round_carry` on, rounding leftovers from earlier days of the week
+    are carried into this one."""
     s = settings()
     start, end = day_bounds(d)
     mine = _mine(db, client)
@@ -272,30 +284,36 @@ def day_own(db: Session, client: str | None, d: date) -> dict:
     rounding = _tracker(db, client) if client else {}
     step = rounding.get("round_minutes") or s.round_minutes
     mode = rounding.get("round_mode") or s.round_mode
+    if carry is None:
+        carry = (
+            _carry_before(db, client, d)
+            if client and mode != "each" and rounding.get("round_carry")
+            else 0.0
+        )
     exact_rows = rows
-    rows = round_day(
-        exact_rows,
-        step,
-        mode,
-        until=end,
-        join_gap=s.join_gap_minutes,
-        drop_under_half=s.drop_under_half,
-    )
-    if mode != "each" and client:
-        # A day already entered under the old rule (each row on its own) stays as it was
-        # entered: a change of rounding isn't a change of work.
+
+    def rounded(how: str, left: float) -> list[dict]:
+        return round_day(
+            exact_rows,
+            step,
+            how,
+            until=end,
+            join_gap=s.join_gap_minutes,
+            drop_under_half=s.drop_under_half,
+            carry=left,
+        )
+
+    rows = rounded(mode, carry)
+    if client:
+        # A day already entered stays as it was entered: a change of rounding (a new mode,
+        # carrying leftovers) isn't a change of work.
         was = db.scalar(select(TogglDay).where(TogglDay.client == client, TogglDay.day == d))
         if was is not None and was.rows_hash != rows_hash(rows):
-            old = round_day(
-                exact_rows,
-                step,
-                "each",
-                until=end,
-                join_gap=s.join_gap_minutes,
-                drop_under_half=s.drop_under_half,
-            )
-            if was.rows_hash == rows_hash(old):
-                rows, mode = old, "each"
+            for how, left in ((mode, 0.0), ("each", 0.0)):
+                old = rounded(how, left)
+                if was.rows_hash == rows_hash(old):
+                    rows, mode = old, how
+                    break
     rows.sort(key=lambda r: r["start"])
     mine_events = [e for e in events if e.project_id in ids]
     for r in rows:  # time without a ticket: say which branch it came from, when that's safe to say

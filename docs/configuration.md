@@ -46,6 +46,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `free_text_allowed` | `standup_notes, decisions, questions, updates` | Free text allowed while `references_only` is on. `updates` is the one-sentence update on each handoff that standups are written from; add `handoff_notes` to allow done/remaining on handoffs |
 | `sensitive_patterns` | *(none)* | Extra `label = regex` patterns refused in any stored text |
 | `backfill_days` | `60` | How far back handoffs and imported activity may go |
+| `round_carry` | `false` | Carry each day's rounding leftover to the next day of the week, so a week stays within one step. Per client on its tracker settings |
 | `round_mode` | `nearest` | How a day rounds to `round_minutes`: `nearest` (its total to the nearest step, shared out by largest remainder), `up`, `down`, or `each` (every entry on its own). Per client on its tracker settings |
 | `idle_minutes` | `20` | A gap longer than this after a reply ends a block of time |
 | `max_reply_minutes` | `90` | The longest one reply counts, from its prompt (a turn left waiting overnight isn't work) |

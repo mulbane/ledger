@@ -363,3 +363,13 @@ def test_exact_rows_keep_their_minutes():
     rows[1]["exact"] = True
     out = round_day(rows, 15, "nearest")
     assert [r["minutes"] for r in out] == [30, 47]
+
+
+def test_carry_moves_leftovers_into_the_day():
+    from ledger.rules import round_day
+
+    # 67 exact minutes alone round to 60; with 8 minutes owed from earlier, 75.
+    assert sum(r["minutes"] for r in round_day(_rows(67), 15, "nearest")) == 60
+    assert sum(r["minutes"] for r in round_day(_rows(67), 15, "nearest", carry=8)) == 75
+    # Earlier days billed 10 minutes too many: 68 + (-10) = 58 -> 60.
+    assert sum(r["minutes"] for r in round_day(_rows(40, 28), 15, "nearest", carry=-10)) == 60
