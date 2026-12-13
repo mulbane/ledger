@@ -31,6 +31,19 @@
   {% endfor %}</div>{% else %}<p class="why">No tickets yet. Sessions add them with each handoff.</p>{% endif %}
 </section>
 <section class="card">
+  <div class="section-title"><h2>Time spent</h2>{% if history_url %}<a class="why" href="{{ history_url }}" rel="noopener">History →</a>{% endif %}</div>
+  {% if spent.months %}
+  <p class="sub"><strong>{{ spent.tracked }}h tracked</strong>{% if spent.estimated %} · {{ spent.estimated }}h estimated from git history{% endif %} · {{ spent.first.strftime('%b %-d, %Y') }} to {{ spent.last.strftime('%b %-d, %Y') }}</p>
+  <table class="spent">
+    <thead><tr><th>Month</th><th>Tracked</th>{% if spent.estimated %}<th>Estimated</th>{% endif %}</tr></thead>
+    <tbody>{% for m in spent.months %}<tr><td>{{ m.label }}</td><td>{{ m.tracked or "" }}{% if m.tracked %}h{% endif %}</td>{% if spent.estimated %}<td>{{ m.estimated or "" }}{% if m.estimated %}h{% endif %}</td>{% endif %}</tr>{% endfor %}</tbody>
+    <tfoot><tr><td>Total</td><td>{{ spent.tracked }}h</td>{% if spent.estimated %}<td>{{ spent.estimated }}h</td>{% endif %}</tr></tfoot>
+  </table>
+  {% if spent.estimated %}<p class="why">Estimated: work before tracking began ({{ spent.tracking_began.strftime('%b %-d, %Y') if spent.tracking_began else 'not yet' }}), from commit times. Never billed.</p>{% endif %}
+  <p class="why"><a href="/export/time.csv?project={{ p.name|urlencode }}&amp;start={{ spent.first.isoformat() }}">Download as CSV</a> (every stretch{% if spent.estimated %}, estimates marked{% endif %})</p>
+  {% else %}<p class="why">No time yet. Sessions in this project's folders are counted automatically.</p>{% endif %}
+</section>
+<section class="card">
   <details><summary><strong>Settings</strong> <span class="why">client, folders, priority, status, next step</span></summary>
   <form method="post" action="/projects/{{ p.name|urlencode }}/settings" class="stack" style="margin-top:12px">
     <label for="m-client">Client</label><input id="m-client" name="client" value="{{ p.client or '' }}">

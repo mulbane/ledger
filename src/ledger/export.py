@@ -16,6 +16,7 @@ from .config import settings
 from .models import (
     ActivityEvent,
     Decision,
+    Estimate,
     Handoff,
     Project,
     Question,
@@ -50,6 +51,7 @@ TABLES = [
     Question,
     StandupNote,
     TimeEntry,
+    Estimate,
     TogglDay,
     ActivityEvent,
 ]
@@ -63,13 +65,20 @@ def _days(start: date, end: date) -> list[date]:
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
-def time_rows(db: Session, client: str | None, start: date, end: date) -> list[dict]:
-    """Billed time, one row per stretch, in local time; every client unless one is named."""
+def time_rows(
+    db: Session, client: str | None, start: date, end: date, project: str | None = None
+) -> list[dict]:
+    """Billed time, one row per stretch, in local time; every client unless one is named. With
+    `project`: only that project's, plus its estimates from commit history, marked as such."""
     tz = ZoneInfo(settings().timezone)
     clients = sorted(
         {p.client or timetrack.NO_CLIENT for p in service.projects(db, include_archived=True)}
     )
-    if client:
+    only = None
+    if project:
+        only = service.find(db, project)
+        clients = [only.client or timetrack.NO_CLIENT]
+    elif client:
         clients = [c for c in clients if c.lower() == client.lower()]
     titles = work.titles(db, [p.id for p in service.projects(db, include_archived=True)])
     out = []
@@ -78,6 +87,8 @@ def time_rows(db: Session, client: str | None, start: date, end: date) -> list[d
             v = timetrack.day(db, c, d)
             entered = bool(v["entered"]) and not v["entered"]["changed"]
             for r in v["rows"]:
+                if only and r["project_id"] != only.id:
+                    continue
                 out.append(
                     {
                         "date": d.isoformat(),
@@ -94,14 +105,43 @@ def time_rows(db: Session, client: str | None, start: date, end: date) -> list[d
                         "entered": "yes" if entered else "",
                     }
                 )
+    if only:
+        lo = datetime.combine(start, datetime.min.time(), tzinfo=tz)
+        hi = datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+        for x in db.scalars(
+            select(Estimate)
+            .where(Estimate.project_id == only.id, Estimate.start >= lo, Estimate.start < hi)
+            .order_by(Estimate.start)
+        ):
+            s_, e_ = (t if t.tzinfo else t.replace(tzinfo=UTC) for t in (x.start, x.end))
+            minutes = (e_ - s_).total_seconds() / 60
+            out.append(
+                {
+                    "date": s_.astimezone(tz).date().isoformat(),
+                    "start": s_.astimezone(tz).strftime("%H:%M"),
+                    "end": e_.astimezone(tz).strftime("%H:%M"),
+                    "minutes": round(minutes),
+                    "hours": f"{minutes / 60:.2f}",
+                    "client": clients[0],
+                    "project": only.name,
+                    "ticket": "",
+                    "title": "",
+                    "note": f"{x.commits} commit{'s' if x.commits != 1 else ''}",
+                    "kind": f"estimated from {x.source}",
+                    "entered": "",
+                }
+            )
+        out.sort(key=lambda r: (r["date"], r["start"]))
     return out
 
 
-def time_csv(db: Session, client: str | None, start: date, end: date) -> str:
+def time_csv(
+    db: Session, client: str | None, start: date, end: date, project: str | None = None
+) -> str:
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=TIME_COLUMNS, lineterminator="\n")
     w.writeheader()
-    w.writerows(time_rows(db, client, start, end))
+    w.writerows(time_rows(db, client, start, end, project))
     return buf.getvalue()
 
 

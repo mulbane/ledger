@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # ---- the instance -------------------------------------------------------------------
     title: str = "Ledger"
     board_url: str = "http://localhost:8000"
+    # A link from each project's time spent to its history elsewhere (a project tracker, a
+    # dashboard); {project} is replaced by the project's name. Empty: no link.
+    history_url: str = ""
     host: str = "127.0.0.1"
     port: int = 8000
     trusted_proxies: str = "127.0.0.1"  # addresses whose X-Forwarded-For is believed

@@ -72,6 +72,24 @@ class Block:
 MAX_REPLY = timedelta(minutes=90)
 
 
+def work_from_commits(
+    times: list[datetime],
+    gap: timedelta = timedelta(hours=2),
+    lead: timedelta = timedelta(minutes=30),
+) -> list[tuple[datetime, datetime, int]]:
+    """Estimated stretches of work from commit times: commits less than `gap` apart are one
+    stretch, which starts `lead` before its first commit (the work before that commit) and ends
+    at its last. Returns (start, end, commits). An estimate, never tracked time."""
+    out: list[list] = []
+    for t in sorted(times):
+        if out and t - out[-1][1] < gap:
+            out[-1][1] = t
+            out[-1][2] += 1
+        else:
+            out.append([t - lead, t, 1])
+    return [(s, e, n) for s, e, n in out]
+
+
 def time_blocks(
     events,
     day_start: datetime,

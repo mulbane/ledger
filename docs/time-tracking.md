@@ -104,6 +104,28 @@ you add the project, or add the folder to one, that time moves to it by itself.
 
 Starting out, or after time away? See [starting with your history](backfill.md).
 
+## Time spent on a project, and before tracking began
+
+Each project's page has **Time spent**: tracked hours month by month since tracking began, the
+first and last day worked, and a CSV of every stretch. It answers "how much time went into this?"
+for a client, a partner or an investor. `ledger spent NAME` prints the same.
+
+Work from before you used Ledger can be estimated from commit times. Only your own commits:
+
+```sh
+git -C path/to/repo log --all --no-merges --author="you@example.com" --format=%aI \
+  | ledger estimate git NAME
+```
+
+Commits less than two hours apart make one stretch, counted from half an hour before its first
+commit (`--gap` and `--lead` change both). Only days before the project's first tracked activity
+are estimated, so nothing is counted twice, and running it again replaces the last estimate.
+Estimates are never billed and never on the Time page: they show only in Time spent and its CSV,
+always marked "estimated from git". `ledger estimate clear NAME` removes them.
+
+Set `history_url` (e.g. `https://tracker.example.com/p/{project}`) to link Time spent to each
+project's history elsewhere.
+
 ## Automated sessions
 
 A session started by a schedule or a script (say, one that writes the morning standup) isn't

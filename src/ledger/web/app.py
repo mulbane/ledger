@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 
-from .. import __version__, config, connect, service, sso, timetrack, tokens, tracker, work
+from .. import __version__, config, connect, service, spent, sso, timetrack, tokens, tracker, work
 from ..config import settings
 from ..db import session
 from ..models import ActivityEvent, Handoff, TimeEntry
@@ -542,6 +542,10 @@ def project_page(request: Request, name: str, note: str = ""):
             page="projects",
             p=p,
             tickets=work.tickets(db, [p.id]),
+            spent=spent.summary(db, p.name),
+            history_url=settings().history_url.replace("{project}", quote(p.name))
+            if settings().history_url
+            else "",
             client=p.client or timetrack.NO_CLIENT,
             now=datetime.now(UTC),
             decisions=work.unposted(db, [p.id]),
@@ -1004,8 +1008,11 @@ async def sso_switch(request: Request):
 
 
 @app.get("/export/time.csv")
-def export_time(request: Request, start: str = "", end: str = "", client: str = ""):
-    """Billed time for a range of days as CSV, as the Time page shows it."""
+def export_time(
+    request: Request, start: str = "", end: str = "", client: str = "", project: str = ""
+):
+    """Billed time for a range of days as CSV, as the Time page shows it; one project's (with
+    its estimates, marked) with `project`."""
     from .. import export
 
     today = _day(None)
@@ -1013,10 +1020,11 @@ def export_time(request: Request, start: str = "", end: str = "", client: str = 
         a = date.fromisoformat(start) if start else today - timedelta(days=30)
         b = date.fromisoformat(end) if end else today
         with session() as db:
-            text = export.time_csv(db, client or None, a, b)
-    except (ValueError, service.WriteRefused) as e:
+            text = export.time_csv(db, client or None, a, b, project or None)
+    except (ValueError, LookupError, service.WriteRefused) as e:
         return PlainTextResponse(str(e), status_code=400)
-    name = f"ledger-time-{a.isoformat()}-to-{b.isoformat()}.csv"
+    who = f"{project}-" if project else ""
+    name = f"ledger-time-{who}{a.isoformat()}-to-{b.isoformat()}.csv"
     return PlainTextResponse(
         text,
         media_type="text/csv",

@@ -13,6 +13,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | --- | --- | --- |
 | `title` | `Ledger` | Name on the board |
 | `board_url` | `http://localhost:8000` | The board's public URL: sign-in redirects, the served hook scripts, CSRF checks |
+| `history_url` | (none) | A link from each project's time spent to its history elsewhere; `{project}` becomes the project's name |
 | `host` | `127.0.0.1` | Address `ledger serve` listens on (the Docker image uses `0.0.0.0`) |
 | `port` | `8000` | Port for `ledger serve` |
 | `trusted_proxies` | `127.0.0.1` | Addresses of your reverse proxy, comma-separated (or `*` when only the proxy can reach Ledger). Ledger then sees each visitor's own address, which sign-in rate limiting relies on |

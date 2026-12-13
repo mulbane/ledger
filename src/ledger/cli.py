@@ -39,6 +39,11 @@ client_app = typer.Typer(
     no_args_is_help=True, help="Clients: archive one you've stopped working for."
 )
 app.add_typer(client_app, name="client")
+estimate_app = typer.Typer(
+    no_args_is_help=True,
+    help="Time before tracking began, estimated from commit history (never billed).",
+)
+app.add_typer(estimate_app, name="estimate")
 db_app = typer.Typer(no_args_is_help=True, help="The database itself.")
 app.add_typer(db_app, name="db")
 
@@ -171,6 +176,90 @@ def configure(
             )
     except (service.WriteRefused, LookupError) as e:
         _fail(str(e))
+
+
+@estimate_app.command("git")
+def estimate_git(
+    project: str,
+    before: str = typer.Option("", help="Only before this day (default: when tracking began)"),
+    gap: int = typer.Option(120, help="Commits less than this many minutes apart are one stretch"),
+    lead: int = typer.Option(30, help="Minutes of work counted before a stretch's first commit"),
+):
+    """Estimate time worked before tracking began from commit times, one ISO time per line on
+    standard input. Replaces this project's earlier git estimate. Only your own commits:
+
+    git log --all --no-merges --author="you@example.com" --format=%aI | ledger estimate git NAME
+    """
+    import sys
+    from datetime import date, datetime, time
+    from zoneinfo import ZoneInfo
+
+    from . import service, spent
+    from .config import settings
+    from .db import session
+
+    times = []
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            times.append(datetime.fromisoformat(line.replace("Z", "+00:00")))
+        except ValueError:
+            _fail(f"Not an ISO time: {line[:40]!r}. Use git log --format=%aI.")
+    cutoff = None
+    if before:
+        try:
+            cutoff = datetime.combine(
+                date.fromisoformat(before), time(), tzinfo=ZoneInfo(settings().timezone)
+            )
+        except ValueError:
+            _fail("--before takes a day, YYYY-MM-DD.")
+    try:
+        with session() as db:
+            r = spent.estimate_from_git(
+                db, project, times, before=cutoff, gap_minutes=gap, lead_minutes=lead
+            )
+    except (LookupError, service.WriteRefused) as e:
+        _fail(str(e))
+    typer.echo(
+        f"{r['project']}: {r['commits']} commits before {r['before']:%Y-%m-%d} make "
+        f"{r['stretches']} stretches, about {r['hours']} hours (estimated, never billed)."
+    )
+
+
+@estimate_app.command("clear")
+def estimate_clear(project: str):
+    """Remove a project's estimates."""
+    from . import service, spent
+    from .db import session
+
+    try:
+        with session() as db:
+            n = spent.clear_estimates(db, project)
+    except (LookupError, service.WriteRefused) as e:
+        _fail(str(e))
+    typer.echo(f"Removed {n} estimated stretches.")
+
+
+@app.command("spent")
+def spent_cmd(project: str):
+    """Time spent on a project over its life: tracked hours by month, and estimates from commit
+    history before tracking began, shown apart."""
+    from . import spent
+    from .db import session
+
+    try:
+        with session() as db:
+            s = spent.summary(db, project)
+    except LookupError as e:
+        _fail(str(e))
+    typer.echo(f"{s['project']}: {s['tracked']}h tracked, {s['estimated']}h estimated from git")
+    if s["first"]:
+        typer.echo(f"worked {s['first']} to {s['last']}; tracking began {s['tracking_began']}")
+    for m in s["months"]:
+        est = f"  + {m['estimated']}h estimated" if m["estimated"] else ""
+        typer.echo(f"  {m['label']:9} {m['tracked']:6}h tracked{est}")
 
 
 @client_app.command("archive")

@@ -8,6 +8,7 @@
 # ---- the instance -------------------------------------------------------------------------
 # title = "Ledger"                       # the name on the board
 # board_url = "http://localhost:8000"    # the board's public URL (sign-in redirects, the hook)
+# history_url = ""                        # e.g. "https://tracker.example.com/p/{project}": linked from time spent
 # host = "127.0.0.1"                     # address `ledger serve` listens on (Docker: 0.0.0.0)
 # port = 8000
 # trusted_proxies = "127.0.0.1"         # proxies whose X-Forwarded-For is believed (comma-separated, or *)

@@ -85,6 +85,9 @@
   form.stack { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding:12px 0; max-width:40em; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  table.spent { max-width:420px; margin:8px 0; }
+  table.spent td:not(:first-child), table.spent th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
+  table.spent tfoot td { font-weight:600; border-bottom:0; }
   th { color:var(--muted); font-weight:500; font-size:12px; }
   code { font:12px var(--mono); overflow-wrap:anywhere; }
   .copyline { display:flex; gap:8px; align-items:flex-start; background:var(--bg); border:1px solid var(--line);

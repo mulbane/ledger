@@ -180,6 +180,26 @@ class TimeEntry(Base):
     project: Mapped[Project] = relationship()
 
 
+class Estimate(Base):
+    """Time worked before tracking began, estimated from something else (commit times from git
+    history). Never billed and never on the Time page: shown only in a project's time spent,
+    always labelled as an estimate."""
+
+    __tablename__ = "estimates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    source: Mapped[str] = mapped_column(String(10), default="git")
+    start: Mapped[datetime] = mapped_column(UTCDateTime)
+    end: Mapped[datetime] = mapped_column(UTCDateTime)
+    commits: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    project: Mapped[Project] = relationship()
+
+
 class TogglDay(Base):
     """A client's day entered into its time tracker. `rows_hash` is the day as it was entered,
     so a later
