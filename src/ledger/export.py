@@ -79,12 +79,13 @@ def time_rows(
         only = service.find(db, project)
         clients = [only.client or timetrack.NO_CLIENT]
     elif client:
-        clients = [c for c in clients if c.lower() == client.lower()]
+        named = [c for c in clients if c.lower() == client.lower()]
+        clients = named + (service.sub_clients(db, named[0]) if named else [])
     titles = work.titles(db, [p.id for p in service.projects(db, include_archived=True)])
     out = []
     for d in _days(start, end):
         for c in clients:
-            v = timetrack.day(db, c, d)
+            v = timetrack.day_own(db, c, d)
             entered = bool(v["entered"]) and not v["entered"]["changed"]
             for r in v["rows"]:
                 if only and r["project_id"] != only.id:

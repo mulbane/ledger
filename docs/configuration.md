@@ -56,7 +56,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `toggl` | `false` | Deprecated: the same as `time_tracker = "Toggl"` |
 | `client_token_file` | *(empty)* | Where Claude Code's hook reads its token (Codex uses `$CODEX_HOME/ledger-token`); empty: `$CLAUDE_CONFIG_DIR/ledger-token`, else `~/.ledger-token` |
 | `standup_cutoff` | `10:30` | The draft is saved as the day's notes at this time |
-| `standup_weekdays` | `mon … fri` | Days with a standup |
+| `standup_weekdays` | `mon … fri` | Days with a standup, unless a client has its own (`ledger client standup`) |
 | `standup_wins` | `3` | Lines of Wins in the draft |
 | `standup_yesterday` | `3` | Lines of Yesterday |
 | `standup_today` | `3` | Lines of Today |

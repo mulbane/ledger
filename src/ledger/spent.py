@@ -91,7 +91,7 @@ def summary(db: Session, project: str, today: date | None = None) -> dict:
         while d <= today:
             minutes = sum(
                 r["minutes"]
-                for r in timetrack.day(db, client, d)["rows"]
+                for r in timetrack.day_own(db, client, d)["rows"]
                 if r["project_id"] == p.id
             )
             if minutes:

@@ -302,7 +302,7 @@ def home(request: Request, day: str | None = None):
                 if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
                 else None
             )
-            before = work.is_standup_day(today) and now < work.cutoff(today)
+            before = work.is_standup_day(today, db, chosen) and now < work.cutoff(today)
             focus_ids = {t["tracker_id"] for t in focus}
             c = {
                 "name": chosen,
@@ -445,6 +445,10 @@ def projects_page(request: Request, note: str = ""):
             now=datetime.now(UTC),
             tracker=tracker.get(db, chosen) if chosen and chosen != timetrack.ALL else None,
             branch_tickets=service.branch_tickets(db, chosen),
+            parent=service.parent_of(db, chosen),
+            subs=service.sub_clients(db, chosen),
+            standup_days=sorted(service.standup_weekdays(db, chosen)),
+            weekdays=service.WEEKDAYS,
             client_projects=[p.name for p in timetrack.mine(db, chosen)] if chosen else [],
             export_start=(date.today() - timedelta(days=365)).isoformat(),
             export_end=date.today().isoformat(),
@@ -483,6 +487,29 @@ async def client_tracker(request: Request):
     return RedirectResponse(
         "/projects?" + urlencode({"client": client, "note": note}) + "#tracker", 303
     )
+
+
+@app.post("/clients/setup")
+async def client_setup(request: Request):
+    """A client's place (part of another, or on its own) and its standup days."""
+    auth.actor(request)
+    f = await _form(request)
+    name = (f.get("client") or "").strip()
+    try:
+        with session() as db:
+            if "parent" in f:
+                service.set_parent(
+                    db, name, (f.get("parent") or "").strip() or None, source="board"
+                )
+            if f.get("standup") == "default":
+                service.set_standup_days(db, name, None, source="board")
+            elif f.get("standup") == "set":
+                days = [d for d in service.WEEKDAYS if f.get(f"day_{d}")]
+                service.set_standup_days(db, name, days, source="board")
+        note = "Saved."
+    except service.WriteRefused as e:
+        note = str(e)
+    return RedirectResponse("/projects?" + urlencode({"client": name, "note": note}), 303)
 
 
 @app.post("/clients/branch-tickets")

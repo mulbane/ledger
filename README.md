@@ -57,7 +57,7 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   for whatever time tracker each client uses. See [time tracking](docs/time-tracking.md).
 - **Time spent on a project** over its whole life, month by month, as a page and a CSV, with work
   from before you used Ledger estimated from commit history and always marked as an estimate.
-- **Several clients.** Projects belong to clients, and every page shows one client at a time, or all of them together on Today, Time and the week, with a subtotal per client. A client that doesn't work in tickets (your own company, say) gets its time by project and no standup. Archive a client you've stopped working for, and its history stays exportable.
+- **Several clients.** Projects belong to clients, and every page shows one client at a time, or all of them together on Today, Time and the week, with a subtotal per client. A client can be part of another (a product inside your company, an engagement inside a consulting firm), counted in both, and each client has its own standup days. A client that doesn't work in tickets (your own company, say) gets its time by project and no standup. Archive a client you've stopped working for, and its history stays exportable.
 
 ## Your data
 

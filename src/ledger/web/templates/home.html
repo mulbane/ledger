@@ -43,10 +43,10 @@
     <section class="card tl">
       <div class="section-title"><h2>Time</h2><a class="why" href="/time/{{ today }}?client={{ client|urlencode }}">edit</a></div>
       {% if past.timeline %}<div class="rows">{% for r in past.timeline %}
-        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else (r.note or r.project)) }}{% if client == ALL %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
+        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else (r.note or r.project)) }}{% if r.client != client %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
       {% endfor %}</div>
       <div class="total"><span>Total</span><span>{{ hm(past.minutes) }}</span></div>
-      {% if client == ALL and past.by_client|length > 1 %}{% for cl, m in past.by_client %}<div class="row sub"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}{% else %}<p class="why">No time this day.</p>{% endif %}
+      {% if past.by_client|length > 1 %}{% for cl, m in past.by_client %}<div class="row sub"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}{% else %}<p class="why">No time this day.</p>{% endif %}
     </section>
   </div>
 </div>
@@ -89,10 +89,10 @@
     <section class="card tl">
       <div class="section-title"><h2>Today so far</h2><a class="why" href="/time?client={{ client|urlencode }}">edit</a></div>
       {% if c.timeline %}<div class="rows">{% for r in c.timeline %}
-        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else (r.note or r.project)) }}{% if client == ALL %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
+        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else (r.note or r.project)) }}{% if r.client != client %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
       {% endfor %}</div>
       <div class="total"><span>Total today</span><span>{{ hm(c.today_minutes) }}</span></div>
-      {% if client == ALL and c.by_client|length > 1 %}{% for cl, m in c.by_client %}<div class="row sub"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}{% else %}<p class="why">No time yet today.</p>{% endif %}
+      {% if c.by_client|length > 1 %}{% for cl, m in c.by_client %}<div class="row sub"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}{% else %}<p class="why">No time yet today.</p>{% endif %}
     </section>
     {% if c.todays %}<section class="card">
       <details class="standup" {% if c.standup_open %}open{% endif %}>

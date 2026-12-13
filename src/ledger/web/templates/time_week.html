@@ -23,7 +23,7 @@
   {% for proj, m in by_project %}<div class="row"><span>{{ proj }}</span><span class="meta">{{ hm(m) }}</span></div>
   {% else %}<p class="why">Nothing this week.</p>{% endfor %}
   {% if by_project|length > 1 %}<div class="total"><span>Total this week</span><span>{{ hm(w.minutes) }}</span></div>{% endif %}
-  {% if client == ALL and w.by_client|length > 1 %}{% for cl, m in w.by_client %}<div class="row"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}
+  {% if w.by_client|length > 1 %}{% for cl, m in w.by_client %}<div class="row"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}
 </section>
 {% if any_ticket %}<section class="card">
   <h2>By ticket</h2>

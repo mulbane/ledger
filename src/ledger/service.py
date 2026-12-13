@@ -140,6 +140,115 @@ def _set_archived(db: Session, names: set[str]) -> None:
         row.value = value
 
 
+# ---- sub-clients and standup days (#29) ------------------------------------------------------
+
+PARENTS_KEY = "client_parents"  # {sub-client, lower-cased: parent as spelled}
+STANDUP_DAYS_KEY = "standup_days"  # {client, lower-cased: ["mon", ...]}
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def _meta_json(db: Session, key: str) -> dict:
+    import json
+
+    row = db.get(Meta, key)
+    return json.loads(row.value) if row else {}
+
+
+def _set_meta_json(db: Session, key: str, value: dict) -> None:
+    import json
+
+    row = db.get(Meta, key)
+    text = json.dumps(value, sort_keys=True)
+    if row is None:
+        db.add(Meta(key=key, value=text))
+    else:
+        row.value = text
+
+
+def _spelled(db: Session, client: str) -> str:
+    """The client's name as spelled on its projects; refused if no project has it."""
+    name = next(
+        (
+            p.client
+            for p in projects(db, include_archived=True)
+            if p.client and p.client.lower() == client.strip().lower()
+        ),
+        None,
+    )
+    if name is None:
+        raise WriteRefused(f"No client named {client!r}.")
+    return name
+
+
+def parent_of(db: Session, client: str | None) -> str | None:
+    """The client this one is part of, if any."""
+    return _meta_json(db, PARENTS_KEY).get((client or "").lower())
+
+
+def sub_clients(db: Session, client: str | None) -> list[str]:
+    """Clients that are part of this one, as spelled on their projects."""
+    want = (client or "").lower()
+    subs = {c for c, parent in _meta_json(db, PARENTS_KEY).items() if parent.lower() == want}
+    return sorted(
+        {p.client for p in projects(db, include_archived=True) if (p.client or "").lower() in subs}
+    )
+
+
+def set_parent(db: Session, client: str, parent: str | None, *, source: str) -> str:
+    """Make a client part of another (its time counts in the parent's views too), or, with no
+    parent, on its own again. One level: a parent can't itself be part of another."""
+    name = _spelled(db, client)
+    parents = _meta_json(db, PARENTS_KEY)
+    if parent:
+        parent = _spelled(db, parent)
+        if parent.lower() == name.lower():
+            raise WriteRefused("A client can't be part of itself.")
+        if parent.lower() in parents:
+            raise WriteRefused(f"{parent} is itself part of {parents[parent.lower()]}.")
+        if sub_clients(db, name):
+            raise WriteRefused(f"{name} has clients of its own, so it can't be part of another.")
+        parents[name.lower()] = parent
+    else:
+        parents.pop(name.lower(), None)
+    check_cap(db)
+    _set_meta_json(db, PARENTS_KEY, parents)
+    log(db, source, "client parent", None, f"{name}: {parent or 'on its own'}")
+    db.commit()
+    return name
+
+
+def standup_weekdays(db: Session, client: str | None) -> set[int]:
+    """The days a client has a standup (0 is Monday): its own, else `standup_weekdays`."""
+    from .config import settings
+
+    days = _meta_json(db, STANDUP_DAYS_KEY).get((client or "").lower())
+    if days is None:
+        return settings().weekday_numbers()
+    return {WEEKDAYS.index(d) for d in days}
+
+
+def set_standup_days(db: Session, client: str, days: list[str] | None, *, source: str) -> str:
+    """A client's standup days (["mon"], or [] for none), or None for the instance default."""
+    name = _spelled(db, client)
+    table = _meta_json(db, STANDUP_DAYS_KEY)
+    if days is None:
+        table.pop(name.lower(), None)
+    else:
+        clean = []
+        for d in days:
+            d = d.strip().lower()[:3]
+            if d not in WEEKDAYS:
+                raise WriteRefused(f"Not a weekday: {d!r}. Use mon, tue, … sun.")
+            if d not in clean:
+                clean.append(d)
+        table[name.lower()] = sorted(clean, key=WEEKDAYS.index)
+    check_cap(db)
+    _set_meta_json(db, STANDUP_DAYS_KEY, table)
+    log(db, source, "standup days", None, f"{name}: {days if days is not None else 'default'}")
+    db.commit()
+    return name
+
+
 NO_BRANCH_TICKETS_KEY = "no_branch_tickets"
 
 

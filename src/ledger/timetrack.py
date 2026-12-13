@@ -34,6 +34,7 @@ from .service import (
     check_text,
     log,
     projects,
+    sub_clients,
     writable,
 )
 from .service import tracker_id as _tracker_id
@@ -69,8 +70,13 @@ def _mine(db: Session, client: str | None) -> list[Project]:
 
 
 def mine(db: Session, client: str | None) -> list[Project]:
-    """The projects a page about `client` covers (every project for ALL)."""
-    return _mine(db, client)
+    """The projects a page about `client` covers: every project for ALL, and a client's own plus
+    those of the clients that are part of it."""
+    out = _mine(db, client)
+    if client and client != ALL:
+        for sub in sub_clients(db, client):
+            out += _mine(db, sub)
+    return out
 
 
 def record(
@@ -171,9 +177,19 @@ def day_bounds(d: date) -> tuple[datetime, datetime]:
 
 def day(db: Session, client: str | None, d: date) -> dict:
     """One day's time for a client: computed blocks (minus hand-entered time), entries, totals,
-    and folders that matched no project."""
+    and folders that matched no project. For ALL, or a client with clients of its own, each
+    client's day is computed on its own and put together."""
     if client == ALL:
-        return _day_all(db, d)
+        return _day_group(db, d, sorted({p.client or NO_CLIENT for p in projects(db)}), ALL)
+    subs = sub_clients(db, client) if client else []
+    if subs:
+        return _day_group(db, d, [client, *subs], client)
+    return day_own(db, client, d)
+
+
+def day_own(db: Session, client: str | None, d: date) -> dict:
+    """One client's own day, without the clients that are part of it: what goes into its time
+    tracker."""
     s = settings()
     start, end = day_bounds(d)
     mine = _mine(db, client)
@@ -510,20 +526,19 @@ def _by_client(rows: list[dict]) -> list[tuple[str, float]]:
     return sorted(out.items(), key=lambda kv: -kv[1])
 
 
-def _day_all(db: Session, d: date) -> dict:
-    """Every client's day, each computed on its own (as it's entered into a time tracker) and
-    put together: the All view is always exactly the sum of the clients."""
-    clients = sorted({p.client or NO_CLIENT for p in projects(db)})
-    views = [day(db, c, d) for c in clients]
+def _day_group(db: Session, d: date, clients: list[str], label: str) -> dict:
+    """Several clients' days, each computed on its own (as it's entered into a time tracker) and
+    put together: All, or a client with its sub-clients, is always exactly the sum."""
+    views = [day_own(db, c, d) for c in clients]
     if not views:
-        views = [day(db, None, d)]
+        views = [day_own(db, None, d)]
     rows = sorted((r for v in views for r in v["rows"]), key=lambda r: r["start"])
     untracked: dict[str, str] = {}
     for v in views:
         untracked.update(v["untracked"])
     return {
         "day": d,
-        "client": ALL,
+        "client": label,
         "rows": rows,
         "totals": sorted((t for v in views for t in v["totals"]), key=lambda kv: -kv[1]),
         "untracked": untracked,
@@ -577,7 +592,7 @@ def mark_entered(
             f"No time tracker is set for {client}: set one on the Projects page or with "
             "`ledger client tracker`."
         )
-    view = day(db, client, d)
+    view = day_own(db, client, d)
     if not view["rows"]:
         raise WriteRefused("There's no time on that day to have entered.")
     open_ = {k: v for k, v in to_settle(view).items() if v}
@@ -757,7 +772,7 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
                     untracked[p].append(n)
     return {
         "monday": monday,
-        "tracker": _tracker(db, client) if client != ALL else None,
+        "tracker": _tracker(db, client) if client != ALL and not sub_clients(db, client) else None,
         "days": days,
         "minutes": sum(d["minutes"] for d in days),
         "totals": sorted(totals.items(), key=lambda kv: -kv[1]),

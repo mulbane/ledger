@@ -784,7 +784,12 @@ def cutoff(today: date) -> datetime:
     return datetime.combine(today, datetime.min.time(), tzinfo=_tz()).replace(hour=hh, minute=mm)
 
 
-def is_standup_day(day: date) -> bool:
+def is_standup_day(day: date, db: Session | None = None, client: str | None = None) -> bool:
+    """Whether `client` has a standup on `day` (the instance's days without a client)."""
+    if db is not None and client:
+        from .service import standup_weekdays
+
+        return day.weekday() in standup_weekdays(db, client)
     return day.weekday() in settings().weekday_numbers()
 
 
@@ -802,7 +807,8 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
     if saved:
         return {"state": "saved", "notes": saved}
     d = draft(db, name, today)
-    if is_standup_day(today) and now >= cutoff(today) and settings().free_text("standup_notes"):
+    standup_day = is_standup_day(today, db, name)
+    if standup_day and now >= cutoff(today) and settings().free_text("standup_notes"):
         n = StandupNote(
             client=name,
             day=today,
@@ -825,7 +831,7 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
     return {
         "state": "draft",
         "draft": d,
-        "until": cutoff(today) if is_standup_day(today) else None,
+        "until": cutoff(today) if standup_day else None,
     }
 
 

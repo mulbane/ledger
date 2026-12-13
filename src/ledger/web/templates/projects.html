@@ -34,6 +34,19 @@
   </form></details>
 </section>{% endif %}
 {% if client and client != ALL and rows %}<section class="card">
+  <details><summary><strong>{{ client }}'s place and standups</strong> <span class="why">{% if parent %}part of {{ parent }}{% elif subs %}includes {{ subs|join(", ") }}{% else %}on its own{% endif %} · {% if standup_days %}standup {% for i in standup_days %}{{ weekdays[i] }}{{ ", " if not loop.last }}{% endfor %}{% else %}no standup{% endif %}</span></summary>
+  <form method="post" action="/clients/setup" class="stack" style="margin-top:10px">
+    <input type="hidden" name="client" value="{{ client }}">
+    {% if not subs %}<label for="c-parent">Part of</label>
+    <select id="c-parent" name="parent"><option value="">nothing: on its own</option>{% for n in client_names if n != client %}<option {{ "selected" if n == parent }}>{{ n }}</option>{% endfor %}</select>
+    <p class="why">A client that's part of another keeps its own chip, time and standup, and its time also counts in the other's views, with a subtotal per client.</p>{% endif %}
+    <input type="hidden" name="standup" value="set">
+    <span>Standup days</span>
+    <span>{% for d in weekdays %}<label style="margin-right:10px"><input type="checkbox" name="day_{{ d }}" {{ "checked" if loop.index0 in standup_days }}> {{ d }}</label>{% endfor %}</span>
+    <button type="submit">Save</button>
+  </form></details>
+</section>
+<section class="card">
   <details><summary><strong>Tickets for {{ client }}</strong> <span class="why">{{ "from branch names" if branch_tickets else "none: time by project" }}</span></summary>
   <p class="why" style="margin-top:10px">{% if branch_tickets %}A ticket in a branch name (feature/abc-42-retries → ABC-42) counts as that ticket's time. Switch it off for a client that doesn't work in tickets, so its time is plain project time whatever its branches are called.{% else %}Branch names aren't read for tickets: {{ client }}'s time is by project.{% endif %}</p>
   <form method="post" action="/clients/branch-tickets" class="inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="on" value="{{ '0' if branch_tickets else '1' }}"><button type="submit">{{ "Switch off" if branch_tickets else "Read tickets from branch names" }}</button></form>

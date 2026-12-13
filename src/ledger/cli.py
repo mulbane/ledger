@@ -262,6 +262,46 @@ def spent_cmd(project: str):
         typer.echo(f"  {m['label']:9} {m['tracked']:6}h tracked{est}")
 
 
+@client_app.command("parent")
+def client_parent(
+    name: str,
+    parent: str = typer.Argument("", help="The client it's part of; leave out to undo"),
+):
+    """Make a client part of another: it keeps its own chip, time and standup, and its time also
+    counts in the parent's views, with a subtotal per client. Leave PARENT out to undo."""
+    from . import service
+    from .db import session
+
+    try:
+        with session() as db:
+            done = service.set_parent(db, name, parent or None, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    typer.echo(f"{done} is part of {parent}." if parent else f"{done} is on its own.")
+
+
+@client_app.command("standup")
+def client_standup(
+    name: str,
+    days: str = typer.Option("", help='e.g. "mon" or "mon,wed,fri"; "none" for no standup'),
+    default: bool = typer.Option(False, "--default", help="Back to the instance's days"),
+):
+    """A client's standup days, when they differ from `standup_weekdays`."""
+    from . import service
+    from .db import session
+
+    if not days and not default:
+        _fail('Pass --days "mon,thu" (or "none"), or --default.')
+    chosen = None if default else ([] if days.strip().lower() == "none" else days.split(","))
+    try:
+        with session() as db:
+            done = service.set_standup_days(db, name, chosen, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    said = "the default days" if chosen is None else (", ".join(chosen) or "no standup")
+    typer.echo(f"{done}: {said}.")
+
+
 @client_app.command("tickets")
 def client_tickets(name: str, off: bool = typer.Option(False, "--off", help="Switch it off")):
     """Whether a ticket in a branch name (feature/abc-42-…) counts for this client. --off for a
@@ -636,7 +676,7 @@ def time_cmd(
         if not clients:
             _fail("No projects yet.")
         for c in clients:
-            v = timetrack.day(db, c, d)
+            v = timetrack.day_own(db, c, d)
             total = v["minutes"]
             typer.echo(f"{c} — {d.isoformat()} — {int(total // 60)}h {int(total % 60):02d}m")
             for r in v["rows"]:

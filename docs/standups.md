@@ -17,6 +17,20 @@ standup": it calls `standup`, writes it up with the tracker's titles, and saves 
 `save_standup` once you approve it. Past notes are on the Standups page, and each new standup
 starts from the last one's Today.
 
+## Standup days per client
+
+A client can have its own standup days, say a weekly meeting on Mondays, or none at all: on its
+Projects page ("place and standups") or with `ledger client standup NAME --days mon` (`--days none`,
+or `--default` for the instance's `standup_weekdays`).
+
+## Clients inside clients
+
+A client can be part of another: a product that started inside your company, or one engagement
+of several for the same consulting firm. It keeps its own chip, Today, week, time spent and
+standup, and its time also counts in the other client's views, with a subtotal per client. Set it
+on its Projects page or with `ledger client parent "Globex Labs" Globex` (leave the parent out to
+undo). Time trackers stay per client: each client's own time is what's entered into its tracker.
+
 ## Entering time into your time tracker
 
 Ledger works with any time tracker (Toggl, Harvest, Clockify, Jira Tempo, your company's own)
