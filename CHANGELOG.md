@@ -4,6 +4,9 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- Scheduled sessions: an example runner for `claude -p` or `codex exec` with your own login
+  (subscription or API key), prompts for a standup and a weekly time reconciliation that only
+  proposes, and how to schedule them with cron, launchd or systemd and notice an expired login.
 - Fair rounding: a day's exact total rounds to the nearest step and is shared out across its
   entries by largest remainder, so short entries don't each round up (`round_mode`, default
   `nearest`; `up`, `down`, or `each` for the old per-entry rule). Step and mode can be set per

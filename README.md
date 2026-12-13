@@ -101,6 +101,7 @@ stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.1.0`), or `:0
 - [Connecting](docs/connecting.md): the MCP address for each way of running Ledger, and setup by hand
 - [Starting with your history](docs/backfill.md): past sessions' time and where tickets stood
 - [Troubleshooting](docs/troubleshooting.md): the setup code, Connect, the time hook, permissions
+- [Scheduled sessions](docs/scheduled-sessions.md): standups and a weekly time check, run on a schedule by the assistant you're signed in to
 - [Configuration](docs/configuration.md): every setting and its default
 - [Sign-in and security](docs/authentication.md): local accounts, OIDC, tokens, what's protected
 - [Installing with pip](docs/install-pip.md), and [running on Kubernetes](docs/deploy-kubernetes.md)
