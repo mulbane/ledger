@@ -4,6 +4,8 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.1
+
 - A prompt sent the instant a reply finished could lose both turns' time, depending on the order
   the database returned them in; the reply now always counts first.
 
