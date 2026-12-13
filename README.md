@@ -96,7 +96,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.1.0`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.0`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More
@@ -115,19 +115,30 @@ stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.1.0`), or `:0
 
 All made-up data, from `ledger seed-demo`.
 
-**A project:** decisions to post, questions to take in and the answers you got, and each
-ticket's history.
+**A project:** decisions to post, questions to take in, each ticket's history, and the time spent
+on it, with work from before tracking estimated from commit history.
 
 ![A project](docs/screenshots/project.jpg)
 
-**A day's time:** in 15-minute steps, with a meeting entered by hand, time on a branch without a
-ticket, a proposal from a session, and possible time to keep or drop.
+**A day's time:** a proposal from a session and possible time to settle first, then the day ready
+to enter into the client's tracker (copy it, or let a session do it), and the time itself.
 
 ![Time](docs/screenshots/time.jpg)
 
-**The week:** each day, each ticket, the total, and a CSV for your time tracker.
+**A client's time tracker,** set where it's used: where the time goes, the tracker's project
+names, whether you or a session enters it, and how it rounds.
 
-![The week](docs/screenshots/week.jpg)
+![Time tracker settings](docs/screenshots/tracker.jpg)
+
+**A day already in the tracker:** what was billed first, Ledger's own record kept as evidence, and
+time that wasn't billed folded away.
+
+![A day copied from the tracker](docs/screenshots/copied.jpg)
+
+**The week** of a company that doesn't work in tickets, with a product inside it (↳): time by
+project, with a subtotal per client.
+
+![The week](docs/screenshots/clients.jpg)
 
 **Standups:** short enough to say out loud.
 

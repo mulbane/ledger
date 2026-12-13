@@ -18,9 +18,9 @@ os.environ["LEDGER_CONFIG"] = str(Path(_TMP) / "no-such-ledger.toml")
 for _k in [k for k in os.environ if k.startswith("LEDGER_")]:
     if _k not in ("LEDGER_DATABASE_URL", "LEDGER_CONFIG") and not _k.startswith("LEDGER_TEST_"):
         del os.environ[_k]
-# The tests are written for a zone with daylight saving, and with the Toggl flow on.
+# The tests are written for a zone with daylight saving, and with a time tracker (Toggl) set.
 os.environ["LEDGER_TIMEZONE"] = "America/Toronto"
-os.environ["LEDGER_TOGGL"] = "true"
+os.environ["LEDGER_TIME_TRACKER"] = "Toggl"
 
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402

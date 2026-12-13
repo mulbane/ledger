@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import ActivityEvent, Meta, Project, TimeEntry, TogglDay
+from .models import ActivityEvent, EnteredDay, Meta, Project, TimeEntry
 from .rules import (
     Block,
     branch_label,
@@ -307,7 +307,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     if client:
         # A day already entered stays as it was entered: a change of rounding (a new mode,
         # carrying leftovers) isn't a change of work.
-        was = db.scalar(select(TogglDay).where(TogglDay.client == client, TogglDay.day == d))
+        was = db.scalar(select(EnteredDay).where(EnteredDay.client == client, EnteredDay.day == d))
         if was is not None and was.rows_hash != rows_hash(rows):
             for how, left in ((mode, 0.0), ("each", 0.0)):
                 old = rounded(how, left)
@@ -358,7 +358,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         "excluded": excluded,
         "imported": sum(1 for e in events if e.source == "import" and e.project_id in ids),
         "tracker": _tracker(db, client),
-        "entered": toggl_status(db, client, d, rows)
+        "entered": entered_status(db, client, d, rows)
         if client != ALL and _tracker(db, client)["name"]
         else None,
         "by_client": _by_client(rows),
@@ -630,8 +630,10 @@ def _tracker(db: Session, client: str | None) -> dict:
     return tracker.get(db, client) if client and client != ALL else {"name": ""}
 
 
-def toggl_status(db: Session, client: str | None, d: date, rows: list[dict]) -> dict | None:
-    t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
+def entered_status(db: Session, client: str | None, d: date, rows: list[dict]) -> dict | None:
+    t = db.scalar(
+        select(EnteredDay).where(EnteredDay.client == (client or ""), EnteredDay.day == d)
+    )
     if t is None:
         return None
     tz = _tz()
@@ -696,7 +698,7 @@ def mark_entered(
     source: str,
     settled: bool = False,
     entries: list[dict] | None = None,
-) -> TogglDay:
+) -> EnteredDay:
     """A session entered this day into the client's time tracker: remembered with a copy of what
     went in. A day with anything left to settle (possible time, time without a ticket,
     proposals) is refused unless the user said to enter it as it is (`settled`).
@@ -747,9 +749,11 @@ def mark_entered(
             for r in view["rows"]
         ]
     check_cap(db)
-    t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
+    t = db.scalar(
+        select(EnteredDay).where(EnteredDay.client == (client or ""), EnteredDay.day == d)
+    )
     if t is None:
-        t = TogglDay(client=client or "", day=d)
+        t = EnteredDay(client=client or "", day=d)
         db.add(t)
     if not from_tracker:
         t.minutes, t.rows_hash, t.from_tracker = view["minutes"], rows_hash(view["rows"]), False

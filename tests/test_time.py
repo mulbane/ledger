@@ -94,7 +94,7 @@ def test_time_from_session_activity_through_to_toggl(s, board, token):
 
 
 def test_without_a_time_tracker_nothing_is_entered(s, monkeypatch, board):
-    monkeypatch.setattr(s, "toggl", False)
+    monkeypatch.setattr(s, "time_tracker", "")
     monkeypatch.setattr(s, "time_tracker", "")
     tz = ZoneInfo(s.timezone)
     d = (datetime.now(tz) - timedelta(days=1)).date()

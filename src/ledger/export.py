@@ -16,6 +16,7 @@ from .config import settings
 from .models import (
     ActivityEvent,
     Decision,
+    EnteredDay,
     Estimate,
     Handoff,
     Project,
@@ -23,7 +24,6 @@ from .models import (
     StandupNote,
     Ticket,
     TimeEntry,
-    TogglDay,
 )
 
 MAX_DAYS = 366
@@ -52,7 +52,7 @@ TABLES = [
     StandupNote,
     TimeEntry,
     Estimate,
-    TogglDay,
+    EnteredDay,
     ActivityEvent,
 ]
 
@@ -173,7 +173,7 @@ def everything(db: Session, client: str | None = None) -> dict:
                 q = q.where(Project.id.in_(ids or [0]))
             elif "project_id" in cols:
                 q = q.where(model.project_id.in_(ids or [0]))
-            elif model in (StandupNote, TogglDay):
+            elif model in (StandupNote, EnteredDay):
                 q = q.where(func.lower(model.client) == client.strip().lower())
         rows = db.scalars(q).all()
         data[model.__tablename__] = [{c: _value(getattr(r, c)) for c in cols} for r in rows]

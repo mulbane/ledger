@@ -4,6 +4,16 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.0
+
+**Upgrading from 0.1:** back up first; the database is upgraded on start (migrations 0003 to
+0006). Two changes to check:
+- **Rounding** is now fair by default (`round_mode = "nearest"`: a day's total to the nearest step,
+  shared out across its entries). Days already entered keep what was entered. To keep the old
+  per-entry rule, set `round_mode = "each"`.
+- **The `toggl` setting is gone:** set `time_tracker = "Toggl"` (or the tracker per client) instead.
+  The table of entered days is now `entered_days` (it was `toggl_days`), also in the JSON export.
+
 - Settings where they're used: each client's settings open in dialogs from the page that uses
   them (⚙ settings by the client's name; ⚙ time tracker on Time and the week; ⚙ on the Standup
   card; ⚙ by a project's name), and come back to that page when saved. The Projects page is
@@ -23,6 +33,8 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 - Scheduled sessions: an example runner for `claude -p` or `codex exec` with your own login
   (subscription or API key), prompts for a standup and a check of uncertain time that only
   proposes, and how to schedule them with cron, launchd or systemd and notice an expired login.
+- The table of entered days is renamed `entered_days`, and the deprecated `toggl` setting is
+  removed (use `time_tracker`).
 - Fair rounding: a day's exact total rounds to the nearest step and is shared out across its
   entries by largest remainder, so short entries don't each round up (`round_mode`, default
   `nearest`; `up`, `down`, or `each` for the old per-entry rule). Step and mode can be set per

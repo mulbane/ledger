@@ -202,12 +202,12 @@ class Estimate(Base):
     project: Mapped[Project] = relationship()
 
 
-class TogglDay(Base):
+class EnteredDay(Base):
     """A client's day entered into its time tracker. `rows_hash` is the day as it was entered,
     so a later
     change shows as "changed since it was entered"."""
 
-    __tablename__ = "toggl_days"
+    __tablename__ = "entered_days"
     __table_args__ = (UniqueConstraint("client", "day"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)

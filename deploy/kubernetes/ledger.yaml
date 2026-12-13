@@ -50,7 +50,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: ledger
-          image: ghcr.io/mulbane/ledger:0.1.0
+          image: ghcr.io/mulbane/ledger:0.2.0
           ports:
             - containerPort: 8000
           env:

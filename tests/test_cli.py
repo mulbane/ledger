@@ -250,3 +250,30 @@ def test_the_demo_shows_every_kind_of_client():
         ]
         assert copied and copied[0]["not_billed"], "a copied day, with unbilled time kept"
         assert spent.summary(db, "billing-api")["estimated"] > 0
+
+
+def test_entered_days_table_is_renamed_on_upgrade(tmp_path):
+    """0.2 renames toggl_days to entered_days: a database from 0.1 keeps its entered days."""
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.config import Config
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(ROOT / "src" / "ledger" / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.upgrade(cfg, "0005")
+    eng = sa.create_engine(url)
+    with eng.begin() as c:
+        c.execute(
+            sa.text(
+                "INSERT INTO toggl_days (client, day, minutes, rows_hash, from_tracker, "
+                "entered_by, entered_at) VALUES "
+                "('Acme', '2026-01-05', 60, '', 0, 'test', '2026-01-05 10:00:00')"
+            )
+        )
+    command.upgrade(cfg, "head")
+    with eng.begin() as c:
+        names = sa.inspect(c).get_table_names()
+        assert "entered_days" in names and "toggl_days" not in names
+        assert c.execute(sa.text("SELECT client FROM entered_days")).scalar() == "Acme"

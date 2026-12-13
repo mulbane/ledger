@@ -28,10 +28,8 @@ def _key(client: str) -> str:
 
 
 def default_name() -> str:
-    """The instance's tracker when a client has none of its own (`time_tracker`, or the old
-    `toggl = true`)."""
-    s = settings()
-    return (s.time_tracker or "").strip() or ("Toggl" if s.toggl else "")
+    """The instance's tracker for clients without one of their own (`time_tracker`)."""
+    return (settings().time_tracker or "").strip()
 
 
 def get(db: Session, client: str | None) -> dict:

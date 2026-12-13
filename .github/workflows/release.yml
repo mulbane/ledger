@@ -99,9 +99,15 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --repo "${{ github.repository }}" --generate-notes $pre
+          # The notes are the version's section of CHANGELOG.md (upgrade notes included);
+          # without one, GitHub's list of merged PRs.
+          version="${GITHUB_REF_NAME#v}"
+          awk -v h="## ${version%%-*}" '$0 == h {on=1; next} on && /^## / {exit} on' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then notes="--notes-file notes.md"; else notes="--generate-notes"; fi
+          gh release create "$GITHUB_REF_NAME" --repo "${{ github.repository }}" $notes $pre
