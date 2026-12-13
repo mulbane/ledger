@@ -20,6 +20,9 @@ PROJECTS = [
     ("billing-api", "Acme Robotics", ["billing-api"], 1, "Open the PR for the new invoice API"),
     ("mobile-app", "Acme Robotics", ["mobile-app"], 2, "Test offline mode on a slow network"),
     ("data-pipeline", "Globex", ["data-pipeline", "etl-jobs"], 1, "Re-run the nightly export"),
+    # Your own company, which doesn't work in tickets, and a product that grew inside it.
+    ("initech-site", "Initech", ["initech-site"], 2, "Write the pricing page copy"),
+    ("labs-app", "Initech Labs", ["labs-app"], 1, "Ship the signup flow to the beta group"),
 ]
 
 TICKETS = {
@@ -233,6 +236,137 @@ def _seed(db: Session) -> str:
         db, "Globex", base.replace(hour=15, minute=40), base.replace(hour=16), "Laptop update"
     )
 
+    # Where each client's time goes, and how it rounds. Acme's is entered by hand from the Time
+    # page; Globex has a session do it. Initech doesn't bill time anywhere.
+    from . import tracker
+
+    tracker.save(
+        db,
+        "Acme Robotics",
+        name="Harvest",
+        where="Acme workspace",
+        projects={"billing-api": "Billing platform", "mobile-app": "Mobile"},
+        round_minutes=15,
+        round_mode="nearest",
+        entry="hand",
+    )
+    tracker.save(
+        db,
+        "Globex",
+        name="Globex timesheet",
+        round_minutes=6,
+        round_mode="nearest",
+        entry="session",
+    )
+    service.set_branch_tickets(db, "Initech", False, source=SOURCE)
+    service.set_branch_tickets(db, "Initech Labs", False, source=SOURCE)
+    service.set_parent(db, "Initech Labs", "Initech", source=SOURCE)
+    service.set_standup_days(db, "Initech", [], source=SOURCE)
+    service.set_standup_days(db, "Initech Labs", ["mon"], source=SOURCE)
+    for days_back, folder, branch, spans in [
+        (1, "labs-app", "feature/signup-2", [(10, 0, 80)]),
+        (2, "labs-app", "main", [(14, 0, 60)]),
+        (2, "initech-site", "redesign", [(9, 30, 45)]),
+        (3, "initech-site", "main", [(11, 0, 35)]),
+    ]:
+        for j, (hour, minute, length) in enumerate(spans):
+            start = at(days_back, hour, minute)
+            t = start
+            while t < start + timedelta(minutes=length):
+                for kind, when in (("prompt", t), ("stop", t + timedelta(minutes=4))):
+                    timetrack.record(
+                        db,
+                        dir=folder,
+                        branch=branch,
+                        session_id=f"demo-i-{folder}-{days_back}-{j}",
+                        event=kind,
+                        at=when,
+                        source="import",
+                        capped=False,
+                    )
+                    n_events += 1
+                t += timedelta(minutes=9)
+
+    # A day already in Harvest (entered before Ledger knew): copied from it as it is there. What
+    # Harvest has comes first; Ledger's own record stays as evidence, and the quick review
+    # prompts nobody billed are kept, folded away, as not billed.
+    day3 = _working_days_back(today, 3)
+    b3 = datetime.combine(day3, datetime.min.time(), tzinfo=tz)
+    for hour, minute, length in [(9, 0, 95), (13, 0, 60)]:
+        t = b3.replace(hour=hour, minute=minute)
+        while t < b3.replace(hour=hour, minute=minute) + timedelta(minutes=length):
+            for kind, when in (("prompt", t), ("stop", t + timedelta(minutes=4))):
+                timetrack.record(
+                    db,
+                    dir="billing-api",
+                    branch="feature/acme-42-new-billing-api",
+                    session_id=f"demo-h-{hour}",
+                    event=kind,
+                    at=when,
+                    source="import",
+                    capped=False,
+                )
+                n_events += 1
+            t += timedelta(minutes=9)
+    for hour, minute in [(16, 0), (16, 25), (16, 52)]:
+        t = b3.replace(hour=hour, minute=minute)
+        for kind, when in (("prompt", t), ("stop", t + timedelta(seconds=50))):
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="fix/acme-51-invoice-rounding",
+                session_id="demo-h-review",
+                event=kind,
+                at=when,
+                source="import",
+                capped=False,
+            )
+            n_events += 1
+    db.flush()
+    timetrack.mark_entered(
+        db,
+        "Acme Robotics",
+        day3,
+        source=SOURCE,
+        entries=[
+            {
+                "start": b3.replace(hour=9).isoformat(),
+                "end": b3.replace(hour=10, minute=42).isoformat(),
+                "project": "Billing platform",
+                "description": "ACME-42 Migrate billing to the new API",
+            },
+            {
+                "start": b3.replace(hour=10, minute=45).isoformat(),
+                "end": b3.replace(hour=11, minute=15).isoformat(),
+                "project": "Billing platform",
+                "description": "Sprint planning",
+            },
+            {
+                "start": b3.replace(hour=13).isoformat(),
+                "end": b3.replace(hour=14, minute=5).isoformat(),
+                "project": "Billing platform",
+                "description": "ACME-42 Migrate billing to the new API",
+            },
+        ],
+    )
+
+    # Work from before Ledger was tracking it, estimated from commit times (never billed).
+    from . import spent
+
+    began = spent.tracking_began(db, service.find(db, "billing-api"))
+    commits = []
+    for week in range(3, 9):
+        for day_, hours in ((1, (10, 11, 15)), (3, (9, 14)), (4, (16,))):
+            d = (
+                today
+                - timedelta(weeks=week)
+                - timedelta(days=today.weekday())
+                + timedelta(days=day_)
+            )
+            for h in hours:
+                commits.append(datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h))
+    spent.estimate_from_git(db, "billing-api", commits, before=began)
+
     # Last working day's approved notes, for both clients.
     work.save_standup(
         db,
@@ -262,6 +396,6 @@ def _seed(db: Session) -> str:
         users.create(db, "demo", "demo", strict=False)
         demo_user = " and a sign-in user demo / demo"
     return (
-        f"seeded {len(PROJECTS)} projects for 2 made-up clients, {n_handoffs} handoffs, "
+        f"seeded {len(PROJECTS)} projects for 4 made-up clients, {n_handoffs} handoffs, "
         f"{n_events} activity events, 2 decisions, 3 questions and 2 standups{demo_user}"
     )

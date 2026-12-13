@@ -50,7 +50,7 @@ def test_token_new_prints_once_and_stores_a_hash():
 
 def test_seed_demo_fills_an_empty_database_once(board):
     r = run("seed-demo")
-    assert r.exit_code == 0 and "seeded 3 projects" in r.output, r.output
+    assert r.exit_code == 0 and "seeded 5 projects" in r.output, r.output
     assert run("seed-demo").exit_code == 1, "not twice by accident"
     page = board.get("/?client=Acme Robotics").text
     assert "ACME-42" in page
@@ -219,3 +219,34 @@ def test_every_command_is_documented():
 
     missing = [p for p in leaves(typer.main.get_command(app), "ledger") if p not in text]
     assert not missing, f"not in docs/cli.md: {missing}"
+
+
+def test_the_demo_shows_every_kind_of_client():
+    """seed-demo has something for each feature: trackers entered by hand and by a session, a
+    company without tickets holding a sub-client with a weekly standup, a day copied from the
+    tracker with time left unbilled, and estimates from commit history."""
+    from datetime import timedelta
+
+    from ledger import service, spent, timetrack, tracker
+    from ledger.db import session
+
+    assert run("seed-demo").exit_code == 0
+    with session() as db:
+        assert tracker.get(db, "Acme Robotics")["entry"] == "hand"
+        assert tracker.get(db, "Globex")["entry"] == "session"
+        assert service.parent_of(db, "Initech Labs") == "Initech"
+        assert not service.branch_tickets(db, "Initech")
+        assert service.standup_weekdays(db, "Initech Labs") == {0}
+        assert service.standup_weekdays(db, "Initech") == set()
+        copied = [
+            v
+            for v in (
+                timetrack.day(
+                    db, "Acme Robotics", timetrack.datetime.now().date() - timedelta(days=n)
+                )
+                for n in range(1, 8)
+            )
+            if v["entered"] and v["entered"]["from_tracker"]
+        ]
+        assert copied and copied[0]["not_billed"], "a copied day, with unbilled time kept"
+        assert spent.summary(db, "billing-api")["estimated"] > 0
