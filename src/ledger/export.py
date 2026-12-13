@@ -76,7 +76,7 @@ def time_rows(db: Session, client: str | None, start: date, end: date) -> list[d
     for d in _days(start, end):
         for c in clients:
             v = timetrack.day(db, c, d)
-            entered = bool(v["toggl"]) and not v["toggl"]["changed"]
+            entered = bool(v["entered"]) and not v["entered"]["changed"]
             for r in v["rows"]:
                 out.append(
                     {

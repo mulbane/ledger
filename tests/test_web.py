@@ -452,7 +452,7 @@ def test_all_clients_together_on_today_time_and_the_week(board):
         view = timetrack.day(db, timetrack.ALL, d)
         assert view["minutes"] == 90
         assert dict(view["by_client"]) == {"Acme Robotics": 60, "Globex": 30}
-        assert view["toggl"] is None, "Toggl is per client"
+        assert view["entered"] is None, "entering time is per client"
         with pytest.raises(service.WriteRefused, match="one client"):
             timetrack.mark_entered(db, timetrack.ALL, d, source="mcp")
     q = "client=All clients"

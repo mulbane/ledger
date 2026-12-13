@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{# A client's week, and what's been entered into Toggl yet. #}
+{# A client's week, and what's been entered into its time tracker yet. #}
 {% macro hm(m) %}{{ (m // 60)|int }}h {{ "%02d"|format((m % 60)|int) }}m{% endmacro %}
 {% block header %}
 <div class="head">{% include "_client_switch.html" %}
@@ -13,7 +13,7 @@
   <h2>Days</h2>
   <div class="rows">{% for d in w.days %}
     <div class="row"><span><a href="/time/{{ d.day }}?client={{ client|urlencode }}">{{ d.day.strftime("%a %b %-d") }}</a></span>
-      <span>{% if settings().toggl and client != ALL %}{% if d.toggl %}{% if d.toggl.changed %}<span class="st blocked">changed since entered</span>{% else %}<span class="st done">in Toggl</span>{% endif %}{% elif d.minutes %}<span class="st started">not in Toggl</span>{% endif %}{% endif %}{% if d.proposals %} <span class="why">{{ d.proposals }} proposal{{ "s" if d.proposals != 1 }} to review</span>{% endif %}</span>
+      <span>{% if w.tracker and w.tracker.name %}{% if d.entered %}{% if d.entered.changed %}<span class="st blocked">changed since entered</span>{% else %}<span class="st done">in {{ w.tracker.name }}</span>{% endif %}{% elif d.minutes %}<span class="st started">not in {{ w.tracker.name }}</span>{% endif %}{% endif %}{% if d.proposals %} <span class="why">{{ d.proposals }} proposal{{ "s" if d.proposals != 1 }} to review</span>{% endif %}</span>
       <span class="meta"><strong>{{ hm(d.minutes) if d.minutes else "" }}</strong></span></div>
   {% endfor %}</div>
   <div class="total"><span>Total this week</span><span>{{ hm(w.minutes) }}</span></div>

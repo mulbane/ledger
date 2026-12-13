@@ -74,12 +74,12 @@ def test_time_from_session_activity_through_to_toggl(s, board, token):
         assert out["rows"][0]["ticket"] == "ABC-12" and out["already_entered"] is None
         timetrack.mark_entered(db, "Acme Robotics", d, source="mcp")
     with session() as db:
-        assert timetrack.day(db, "Acme Robotics", d)["toggl"]["changed"] is False
+        assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is False
         timetrack.add_entry(db, "billing-api", base + timedelta(hours=3), base + timedelta(hours=4))
     with session() as db:
-        assert timetrack.day(db, "Acme Robotics", d)["toggl"]["changed"] is True
+        assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is True
         w = timetrack.week(db, "Acme Robotics", d)
-        assert any(x["toggl"] for x in w["days"]) and w["minutes"] == 120
+        assert any(x["entered"] for x in w["days"]) and w["minutes"] == 120
     week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
     assert "changed since entered" in week
     r = board.post(
@@ -93,15 +93,16 @@ def test_time_from_session_activity_through_to_toggl(s, board, token):
         assert timetrack.day(db, "Acme Robotics", d)["unassigned"] == {}
 
 
-def test_the_toggl_flow_can_be_switched_off(s, monkeypatch, board):
+def test_without_a_time_tracker_nothing_is_entered(s, monkeypatch, board):
     monkeypatch.setattr(s, "toggl", False)
+    monkeypatch.setattr(s, "time_tracker", "")
     tz = ZoneInfo(s.timezone)
     d = (datetime.now(tz) - timedelta(days=1)).date()
     t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
     with session() as db:
         service.add_project(db, "billing-api", client="Acme Robotics")
         timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(hours=1))
-    with session() as db, pytest.raises(service.WriteRefused, match="switched off"):
+    with session() as db, pytest.raises(service.WriteRefused, match="No time tracker"):
         timetrack.mark_entered(db, "Acme Robotics", d, source="mcp")
     assert "Toggl" not in board.get(f"/time/{d.isoformat()}").text
 
@@ -455,3 +456,54 @@ def test_rounding_edges_are_not_possible_time_and_untagged_totals_say_what_they_
         view = timetrack.day(db, "Acme Robotics", d)
         assert view["possible"] == []
         assert view["untracked"]["billing-api"] == "Planning call, on dev"
+
+
+def test_each_client_has_its_own_time_tracker(s, board):
+    """#15: any tracker, not only Toggl: its name in the labels, where the time goes, the
+    tracker's project names and each entry's description, all returned to the session."""
+    from typer.testing import CliRunner
+
+    from ledger import tracker, work
+    from ledger.cli import app as cli
+
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="started",
+            source="mcp",
+            title="Retry webhooks",
+        )
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(hours=1), "ACME-1")
+    r = board.post(
+        "/clients/tracker",
+        data={
+            "client": "Acme Robotics",
+            "name": "Harvest",
+            "where": "Acme's Harvest account",
+            "description": "{ticket}: {title}",
+            "projects": "billing-api = Billing platform",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "Saved" in r.headers["location"]
+    page = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    assert "Not in Harvest yet" in page and "Toggl" not in page
+    with session() as db:
+        view = timetrack.day(db, "Acme Robotics", d)
+        out = timetrack.for_session(view, work.titles(db, [p.id for p in view["projects"]]))
+        assert out["tracker"] == {"name": "Harvest", "where": "Acme's Harvest account"}
+        row = out["rows"][0]
+        assert row["tracker_project"] == "Billing platform"
+        assert row["description"] == "ACME-1: Retry webhooks"
+        with pytest.raises(service.WriteRefused, match="needs at least one"):
+            tracker.save(db, "Acme Robotics", description="just words")
+    shown = CliRunner().invoke(cli, ["client", "tracker", "Acme Robotics"]).output
+    assert "Harvest" in shown and "billing-api = Billing platform" in shown
+    r = CliRunner().invoke(cli, ["client", "tracker", "Acme Robotics", "--name", "Jira Tempo"])
+    assert r.exit_code == 0 and "Jira Tempo" in r.output

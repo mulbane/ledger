@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 
-from .. import __version__, config, connect, service, sso, timetrack, tokens, work
+from .. import __version__, config, connect, service, sso, timetrack, tokens, tracker, work
 from ..config import settings
 from ..db import session
 from ..models import ActivityEvent, Handoff, TimeEntry
@@ -439,6 +439,8 @@ def projects_page(request: Request, note: str = ""):
             clients=sorted({p.client for p in service.projects(db) if p.client}),
             note=note,
             now=datetime.now(UTC),
+            tracker=tracker.get(db, chosen) if chosen and chosen != timetrack.ALL else None,
+            client_projects=[p.name for p in timetrack.mine(db, chosen)] if chosen else [],
             export_start=(date.today() - timedelta(days=365)).isoformat(),
             export_end=date.today().isoformat(),
             past=[
@@ -451,6 +453,31 @@ def projects_page(request: Request, note: str = ""):
                 for c in service.archived_client_names(db)
             ],
         )
+
+
+@app.post("/clients/tracker")
+async def client_tracker(request: Request):
+    """Where a client's time goes: any time tracker (#15)."""
+    auth.actor(request)
+    f = await _form(request)
+    client = (f.get("client") or "").strip()
+    try:
+        with session() as db:
+            service.client_name(db, client)  # an active client
+            tracker.save(
+                db,
+                client,
+                name=f.get("name", ""),
+                where=f.get("where", ""),
+                description=f.get("description", ""),
+                projects=tracker.parse_mapping(f.get("projects", "")),
+            )
+        note = f"Saved where {client}'s time goes."
+    except (service.WriteRefused, LookupError) as e:
+        note = str(e)
+    return RedirectResponse(
+        "/projects?" + urlencode({"client": client, "note": note}) + "#tracker", 303
+    )
 
 
 @app.post("/clients/archive")

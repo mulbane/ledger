@@ -1,6 +1,6 @@
-# Standups and Toggl
+# Standups and entering time
 
-The daily standup draft, and handing time to Toggl.
+The daily standup draft, and entering time into your time tracker.
 
 **What it's written from.** Each time a session records a handoff it says, in one plain sentence,
 what changed and why it matters (`update`), and the ticket's real next step. That's what the
@@ -17,26 +17,31 @@ standup": it calls `standup`, writes it up with the tracker's titles, and saves 
 `save_standup` once you approve it. Past notes are on the Standups page, and each new standup
 starts from the last one's Today.
 
-## The Toggl flow (or any time tracker)
+## Entering time into your time tracker
 
-Ledger doesn't talk to Toggl itself, so this works the same for Harvest, Clockify, Jira Tempo or
-anything else a session can reach, through the browser (e.g. Claude in Chrome) or the tracker's
-own API with your credentials; Ledger never holds them. Ask a session to "enter yesterday into
-Toggl": it reads the day with `time_day` (start, end, minutes, project and ticket per row, in
-quarter hours).
+Ledger works with any time tracker (Toggl, Harvest, Clockify, Jira Tempo, your company's own)
+because it never talks to the tracker itself: a session enters the time, through the browser
+(e.g. Claude in Chrome) or the tracker's API with your own credentials. Ledger never holds them.
 
-**First it settles the day with you.** `time_day` lists what's uncertain:
+**Set up each client's tracker** on the Projects page (Time tracker for …) or with
+`ledger client tracker <client> --name Harvest --where "…" --map "billing-api=Billing platform"`:
+its name, where the time goes in its own words (a workspace, account or URL), the tracker's
+project names where they differ from Ledger's, and how each entry's description reads
+(`{ticket} {title}` by default; `{note}` and `{project}` work too). `time_tracker` sets a
+default for clients without their own.
+
+**Then ask a session** to "enter yesterday's time": it reads the day with `time_day`, which
+returns the tracker and, per row, start, end, minutes, the tracker's project and the description
+to enter. First it settles the day with you:
 - **possible time**: quick prompts with long gaps, little of it counted (keep or drop it);
 - **time without a ticket**, with the branch it was on when that's safe to say (`dev`, `main`);
 - **proposals** waiting;
 - **gaps**: long stretches with nothing recorded (a meeting? work outside a session?).
 
-The session asks you about each, keeps or drops possible time (`settle_possible`), gives
-untagged time its ticket (`correct_time`), then enters the rows and calls `mark_entered`.
-`mark_entered` refuses a day that still has possible time, untagged time or proposals, unless
-you've said to enter it as it is. The Time and week pages then show
-the day as in Toggl, or as **changed since entered** if you correct it afterwards. Proposals a
-session made with `record_time` (a call, a meeting) wait on the Time page for you to keep or
-drop. Turn the flow off with `toggl = false`.
+It keeps or drops possible time (`settle_possible`), gives untagged time its ticket
+(`correct_time`), enters the rows, checks the day's total in the tracker, and calls
+`mark_entered`, which refuses a day that still has something to settle unless you've said to
+enter it as it is. The Time and week pages then show the day as entered ("in Harvest"), or as
+**changed since entered** if you correct it afterwards.
 
 [Back to the README](../README.md)

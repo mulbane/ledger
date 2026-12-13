@@ -82,7 +82,8 @@ class Settings(BaseSettings):
     drop_under_half: bool = True
     join_gap_minutes: int = 15
     possible_gap_minutes: int = 60  # quick prompts this close together: possible time; 0: off
-    toggl: bool = False
+    time_tracker: str = ""  # the time tracker's name (e.g. Toggl, Harvest); per client on the board
+    toggl: bool = False  # deprecated: the same as time_tracker = "Toggl"
 
     # ---- standups -----------------------------------------------------------------------
     standup_cutoff: str = "10:30"

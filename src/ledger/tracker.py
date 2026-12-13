@@ -1,0 +1,118 @@
+"""Where each client's time goes (#15): any time tracker, not only Toggl.
+
+Per client: the tracker's name (Toggl, Harvest, Jira Tempo, "the company timesheet"), where the
+time goes in that tracker's own words (a workspace, an account, a URL), an optional mapping from
+Ledger's project names to the tracker's, and how a row's description reads. Ledger never talks
+to the tracker and never holds its credentials: a session enters the time, through the browser
+or the tracker's API, using what `time_day` returns.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+from sqlalchemy.orm import Session
+
+from .config import settings
+from .models import Meta
+from .service import WriteRefused, check_text
+
+DEFAULT_DESCRIPTION = "{ticket} {title}"
+PLACEHOLDERS = ("{ticket}", "{title}", "{note}", "{project}")
+
+
+def _key(client: str) -> str:
+    digest = hashlib.sha1((client or "").strip().lower().encode()).hexdigest()[:16]
+    return f"tracker:{digest}"
+
+
+def default_name() -> str:
+    """The instance's tracker when a client has none of its own (`time_tracker`, or the old
+    `toggl = true`)."""
+    s = settings()
+    return (s.time_tracker or "").strip() or ("Toggl" if s.toggl else "")
+
+
+def get(db: Session, client: str | None) -> dict:
+    """A client's tracker: {name, where, projects, description}. An empty name means time isn't
+    entered anywhere for this client."""
+    row = db.get(Meta, _key(client or "")) if client else None
+    saved = json.loads(row.value) if row else {}
+    return {
+        "name": (saved.get("name") or default_name()).strip(),
+        "where": saved.get("where") or "",
+        "projects": saved.get("projects") or {},
+        "description": saved.get("description") or DEFAULT_DESCRIPTION,
+    }
+
+
+def save(
+    db: Session,
+    client: str,
+    *,
+    name: str | None = None,
+    where: str | None = None,
+    projects: dict[str, str] | None = None,
+    description: str | None = None,
+) -> dict:
+    """Change a client's tracker; None leaves a field as it is, "" clears it."""
+    current = {**get(db, client)}
+    row = db.get(Meta, _key(client))
+    saved = json.loads(row.value) if row else {}
+    for field, value, limit in (
+        ("name", name, 60),
+        ("where", where, 200),
+        ("description", description, 100),
+    ):
+        if value is None:
+            continue
+        value = " ".join(value.split())
+        if value:
+            check_text(field, value, limit=limit)
+        saved[field] = value
+    if description and not any(p in description for p in PLACEHOLDERS):
+        raise WriteRefused("The description needs at least one of " + ", ".join(PLACEHOLDERS) + ".")
+    if projects is not None:
+        clean = {}
+        for k, v in projects.items():
+            k, v = " ".join(k.split()), " ".join(v.split())
+            if k and v:
+                check_text("project", v, limit=100)
+                clean[k] = v
+        saved["projects"] = clean
+    saved["client"] = client
+    value = json.dumps(saved)
+    if row is None:
+        db.add(Meta(key=_key(client), value=value))
+    else:
+        row.value = value
+    _ = current
+    return get(db, client)
+
+
+def describe(
+    tracker: dict, *, ticket: str | None, title: str | None, note: str | None, project: str
+) -> str:
+    """A row's description in the client's format, e.g. "ACME-42 Retry webhooks"."""
+    text = tracker["description"]
+    for k, v in (
+        ("{ticket}", ticket or ""),
+        ("{title}", title or ""),
+        ("{note}", note or ""),
+        ("{project}", project),
+    ):
+        text = text.replace(k, v)
+    text = " ".join(text.split())
+    return text or (note or ticket or project)
+
+
+def parse_mapping(text: str) -> dict[str, str]:
+    """`ledger project = tracker project` lines (or comma-separated pairs) into a mapping."""
+    out = {}
+    for part in text.replace("\n", ",").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            if k.strip() and v.strip():
+                out[k.strip()] = v.strip()
+    return out
