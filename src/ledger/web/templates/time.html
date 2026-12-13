@@ -74,7 +74,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
       <button type="submit" class="primary">Mark as entered</button>
     </form>
   </div>
-  {% if enter.tracker.entry != "session" %}<p class="why" style="margin-top:10px">Tip: a coding session can enter this for you, through the browser (e.g. Claude in Chrome) or {{ enter.tracker.name }}'s API, and check the total there. <a href="https://github.com/mulbane/ledger/blob/main/docs/standups.md#entering-time-into-your-time-tracker" rel="noopener">How</a></p>{% endif %}
+  {% if enter.tracker.entry != "session" %}<p class="why" style="margin-top:10px">Tip: a coding session can enter this for you, through the browser (e.g. Claude in Chrome) or {{ enter.tracker.name }}'s API, and check the total there. <a href="https://github.com/mulbane/ledger/blob/main/docs/time-tracking.md#entering-time-into-your-tracker" rel="noopener">How</a></p>{% endif %}
 </section>{% endif %}
 
 {% if copy %}<section class="card"><details>

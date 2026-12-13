@@ -1,0 +1,60 @@
+# Clients
+
+Projects belong to clients: whoever the work is for, or your own company. With one client you
+won't notice them; with several, every page shows one client at a time (pick it from the chips at
+the top), and Today, Time and the week can also show **All** of them together, with a subtotal per
+client.
+
+Each client's settings open from **⚙ settings** next to its name on any page, and its time
+tracker from **⚙** next to that on the Time page and the week. Everything there can also be done
+with `ledger client …` (see [the `ledger` command](cli.md)).
+
+## Its time tracker
+
+Where the client's time goes: Toggl, Harvest, Clockify, Jira Tempo, a company timesheet, or
+nothing at all. Ledger never connects to the tracker or holds its login.
+
+- **Name** and **where the time goes** (a workspace, an account or a URL, in the tracker's own words).
+  Leave the name empty if this client's time isn't entered anywhere: its pages then just track time.
+- **Project names in the tracker**, only where they differ from Ledger's
+  (`billing-api = Billing platform`), and how each entry's **description** reads
+  (`{ticket} {title}` by default; `{note}` and `{project}` work too).
+- **How time gets into it:** you enter it by hand (each day's Time page has it ready to copy, and a
+  Mark as entered button), or a session enters it, through the browser (e.g. Claude in Chrome) or
+  the tracker's API. See [entering time](time-tracking.md#entering-time-into-your-tracker).
+- **Rounding:** the step (15 minutes by default), how it rounds, and whether leftovers carry
+  through the week. See [rounding](time-tracking.md#rounding).
+
+```sh
+ledger client tracker "Acme Robotics" --name Harvest --where "Acme workspace" \
+  --map "billing-api=Billing platform" --entry hand --round 15 --round-mode nearest
+```
+
+## Tickets from branch names
+
+A ticket in a branch name (`feature/acme-42-retries` → ACME-42) counts as that ticket's time. For a
+client that doesn't work in tickets (your own company, say), switch it off: its time is by
+project whatever the branches are called, its week shows time by project, Today lists each
+project's next step, and it has no standup unless you give it standup days.
+`ledger client tickets NAME --off`.
+
+## A client inside another
+
+A client can be part of another: a product that started inside your company, or one of several
+engagements with the same consulting firm. It keeps its own chip (shown ↳ under its parent), Today,
+week, time spent and standup, and its time also counts in the parent's views, with a subtotal per
+client. One level only. Its time tracker stays its own: each client's own time is what goes into
+its tracker. `ledger client parent "Globex Labs" Globex` (leave the parent out to undo).
+
+## Standups
+
+Each client can have its own standup days and cadence (every weekday, every Monday, every other
+Thursday, or none), from the ⚙ on Today's Standup card. See [standups](standups.md).
+
+## Archiving a client
+
+Stopped working for one? Archive it from its settings (or `ledger client archive NAME`): it leaves
+the chips, Today and Time, its projects become read-only, and its history stays under Past clients
+on the Projects page, where you can export it or bring it back.
+
+[Back to the README](../README.md)

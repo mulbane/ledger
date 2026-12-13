@@ -17,7 +17,7 @@ What's here, in [`examples/scheduled/`](../examples/scheduled/):
 - [`prompts/check-days.md`](../examples/scheduled/prompts/check-days.md): checks the time Ledger
   wasn't sure about on days not yet entered against your session logs, and **proposes** what to
   keep. Nothing counts until you keep it on the Time page. It's the first step of entering a day
-  (see [entering time](standups.md#entering-time-into-your-time-tracker)), so it usually runs
+  (see [entering time](time-tracking.md#entering-time-into-your-tracker)), so it usually runs
   then, not on a schedule of its own; run it on demand when you want a look first.
 
 ## Set it up

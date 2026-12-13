@@ -1,12 +1,119 @@
 # Time tracking
 
-How Ledger turns session activity into time per ticket, and how to set it up by hand.
+Ledger turns your sessions' activity into time per ticket: a hook sends each prompt and each
+finished reply (the folder, the branch and the session id; never what was said), and Ledger works
+out the time from them. **Settings → Connect** sets the hook up; doing it by hand is
+[below](#setting-up-the-hooks-by-hand).
 
-## Claude Code
+## How time is counted
 
-A hook sends each prompt and each finished reply (folder name, branch, session id; never what was
-said); Ledger turns them into time per ticket. The ticket comes from the branch name
-(`feature/acme-42-new-invoices` → `ACME-42`), the project from the folder (`--dirs`).
+The project comes from the folder (each project lists its folders), the ticket from the branch
+name (`feature/acme-42-new-invoices` → ACME-42; a client that doesn't work in tickets can switch
+that off, see [clients](clients.md#tickets-from-branch-names)).
+
+Each minute belongs to the latest prompt's ticket. A reply extends the block for as long as it
+ran, up to `max_reply_minutes` (90) from its prompt, and a gap over `idle_minutes` (20) ends it. What a long-running session does after a notification (a background task finishing,
+another session writing) isn't counted as a reply to you. Anything you enter or correct on the Time
+page (or a session does with `correct_time`) wins where it overlaps, and not-billable stretches
+(`exclude_time`) count as nothing.
+
+## Possible time, and time without a ticket
+
+So quick questions with long gaps between them (you're reading, testing or reviewing
+while the session waits) count for very little. When prompts were no more than
+`possible_gap_minutes` apart but little was counted, the Time page shows that stretch as
+**possible time**: keep it, with its ticket or another, or drop it. Nothing counts until you
+keep it, and a dropped one isn't suggested again.
+
+Time on a branch without a ticket (say `dev`) shows as **No ticket · on `dev`**. Only common base
+branch names are kept (`main`, `dev`, `develop`…); any other branch without a ticket shows as
+"a branch without one", since branch names can describe the work. Use **Correct** to give it a
+ticket.
+
+Time in a folder that matches no project waits on the Time page under folders not matched. When
+you add the project, or add the folder to one, that time moves to it by itself.
+
+Starting out, or after time away? See [starting with your history](backfill.md).
+
+## Rounding
+
+Times are kept exactly; only what's shown, totalled and entered into a tracker is rounded, in
+steps of `round_minutes` (15 by default; 1, 5, 6, 10, 15 and 30 are common). How it rounds is
+`round_mode`:
+
+- `nearest` (the default) rounds fairly: the day's exact total goes to the nearest step, and those
+  steps are shared out across the day's entries by largest remainder. The rows always add up to
+  the day's total, which stays within one step of the exact time, and seven 9-minute stretches
+  bill as an hour, not 1h 45m.
+- `up` or `down` round the day's total that way, shared out the same.
+- `each` rounds every entry on its own to the nearest step (the rule before 0.2).
+
+With **carry** on (`round_carry`, or the checkbox), each day's leftover (exact minus billed) goes
+into the next day's rounding, Monday to Sunday: a day 7 minutes under makes the next day's total
+7 minutes more before it's rounded, so the week stays within one step of the exact week, not only
+each day. A day already entered keeps what was entered, and the carry continues from it.
+
+Set these per client from **⚙ time tracker** on its Time page or week, or with
+`ledger client tracker NAME --round 6 --round-mode nearest --carry`. The Time page shows the exact total
+next to the rounded one. A day already entered into the tracker keeps the rounding it was entered
+with, so changing the rule doesn't show it as changed.
+
+## Entering time into your tracker
+
+Ledger never talks to your tracker itself. Set up each client's tracker (its name, its project
+names, how entries read) in [its settings](clients.md#its-time-tracker); then:
+
+**By hand.** Nothing else is needed: each day's Time page shows the day's rows as the tracker
+should get them (start, end, the tracker's project, the description) with a **Copy** button, and
+**Mark as entered** once you've typed them in. Ledger keeps a copy of what went in.
+
+**Or let a session do it** (choose "a session enters it" in the tracker settings), through the
+browser (e.g. Claude in Chrome) or the tracker's API, and ask it to "enter yesterday's time". It
+reads the day with `time_day`, which returns the tracker and, per row, the times, minutes, the
+tracker's project and the description. First it checks what Ledger wasn't sure about against the
+session logs on that machine (timestamps only), so it only asks you what the logs can't answer.
+Then it settles the day with you (possible time, time without a ticket, proposals waiting, long
+gaps), enters the rows, checks the day's total in the tracker, and calls `mark_entered`, which
+refuses a day that still has something to settle unless you've said to enter it as it is.
+
+**What's billed and what Ledger saw are both kept.** An entered day shows what went into the
+tracker first ("In Harvest"), with Ledger's own record folded underneath as evidence; it shows as
+**changed since entered** if you correct it afterwards. Time that may have been work but wasn't
+billed moves to a folded **Not billed** section: off the to-do list, never deleted.
+
+**A day already in the tracker** (entered before you used Ledger, or changed there since): a
+session can read the tracker's entries and call `mark_entered` with them (`entries`: start, end,
+project, description). Ledger keeps that as what was billed, the week counts it, and its own record
+stays as evidence; nothing else changes. To match single entries instead, `correct_time(...,
+exact=true)` keeps an entry's exact minutes, unrounded.
+
+## Time spent on a project, and before tracking began
+
+Each project's page has **Time spent**: tracked hours month by month since tracking began, the
+first and last day worked, and a CSV of every stretch. It answers "how much time went into this?"
+for a client, a partner or an investor. `ledger spent NAME` prints the same.
+
+Work from before you used Ledger can be estimated from commit times. Only your own commits:
+
+```sh
+git -C path/to/repo log --all --no-merges --author="you@example.com" --format=%aI \
+  | ledger estimate git NAME
+```
+
+Commits less than two hours apart make one stretch, counted from half an hour before its first
+commit (`--gap` and `--lead` change both). Only days before the project's first tracked activity
+are estimated, so nothing is counted twice, and running it again replaces the last estimate.
+Estimates are never billed and never on the Time page: they show only in Time spent and its CSV,
+always marked "estimated from git". `ledger estimate clear NAME` removes them.
+
+Set `history_url` (e.g. `https://tracker.example.com/p/{project}`) to link Time spent to each
+project's history elsewhere.
+
+## Setting up the hooks by hand
+
+### Claude Code
+
+**Settings → Connect** does all of this; by hand:
 
 ```sh
 mkdir -p ~/.claude/hooks
@@ -34,48 +141,7 @@ fill themselves in. To import past sessions once: `python3 ~/.claude/hooks/ledge
 `$LEDGER_TOKEN_FILE`, then `client_token_file`, then `$CLAUDE_CONFIG_DIR/ledger-token`, then
 `~/.ledger-token`. Folders that match no project show on the Time page, where you assign them.
 
-A ticket in a branch name (`feature/abc-42-retries` → ABC-42) counts as that ticket's time. For a
-client that doesn't work in tickets (your own company, say), switch that off in its settings
-(**⚙ settings** next to its name)
-or with `ledger client tickets NAME --off`: its time is by project, whatever the branches are
-called. A client without tickets has no standup, and its week shows time by project.
-
-How time is counted: each minute belongs to the latest prompt's ticket; a reply extends the block
-for as long as it ran, up to `max_reply_minutes` (90) from its prompt; a gap over `idle_minutes`
-ends it. What a long-running session does after a notification (a background task finishing,
-another session writing) isn't counted as a reply to you. Anything you enter or correct on the Time
-page (or a session does with `correct_time`) wins where it overlaps, and not-billable stretches
-(`exclude_time`) count as nothing.
-
-### Rounding
-
-Times are kept exactly; only what's shown, totalled and entered into a tracker is rounded, in
-steps of `round_minutes` (15 by default; 1, 5, 6, 10, 15 and 30 are common). How it rounds is
-`round_mode`:
-
-- `nearest` (the default) rounds fairly: the day's exact total goes to the nearest step, and those
-  steps are shared out across the day's entries by largest remainder. The rows always add up to
-  the day's total, which stays within one step of the exact time, and seven 9-minute stretches
-  bill as an hour, not 1h 45m.
-- `up` or `down` round the day's total that way, shared out the same.
-- `each` rounds every entry on its own to the nearest step (the rule before 0.2).
-
-With **carry** on (`round_carry`, or the checkbox), each day's leftover (exact minus billed) goes
-into the next day's rounding, Monday to Sunday: a day 7 minutes under makes the next day's total
-7 minutes more before it's rounded, so the week stays within one step of the exact week, not only
-each day. A day already entered keeps what was entered, and the carry continues from it.
-
-Set these per client from **⚙ time tracker** on its Time page or week, or with
-`ledger client tracker NAME --round 6 --round-mode nearest --carry`. The Time page shows the exact total
-next to the rounded one. A day already entered into the tracker keeps the rounding it was entered
-with, so changing the rule doesn't show it as changed.
-
-A day entered into the tracker before Ledger knew about it can be copied in exactly: correct each
-of the tracker's entries with `correct_time(..., exact=true)`, exclude the rest, and mark the day
-entered. Exact entries keep their minutes and aren't rounded, so Ledger matches the tracker to the
-minute.
-
-## Codex
+### Codex
 
 The same as Claude Code: a hook sends each prompt and each finished reply (folder name, branch,
 session id; never what was said), and an importer fills in history from Codex's session logs.
@@ -118,47 +184,6 @@ Codex has its own token file: `$LEDGER_TOKEN_FILE` if set, else `$CODEX_HOME/led
 (`~/.codex/ledger-token`). Connect never writes Claude Code's token file when it sets up Codex,
 or the other way round, so with both on one machine each keeps its own token, and revoking one
 doesn't stop the other. (`client_token_file` is for Claude Code only.)
-
-## Possible time, and time without a ticket
-
-Ledger counts a prompt until its reply finishes, and a gap longer than `idle_minutes` ends the
-stretch. So quick questions with long gaps between them (you're reading, testing or reviewing
-while the session waits) count for very little. When prompts were no more than
-`possible_gap_minutes` apart but little was counted, the Time page shows that stretch as
-**possible time**: keep it, with its ticket or another, or drop it. Nothing counts until you
-keep it, and a dropped one isn't suggested again.
-
-Time on a branch without a ticket (say `dev`) shows as **No ticket · on `dev`**. Only common base
-branch names are kept (`main`, `dev`, `develop`…); any other branch without a ticket shows as
-"a branch without one", since branch names can describe the work. Use **Correct** to give it a
-ticket.
-
-Time in a folder that matches no project waits on the Time page under folders not matched. When
-you add the project, or add the folder to one, that time moves to it by itself.
-
-Starting out, or after time away? See [starting with your history](backfill.md).
-
-## Time spent on a project, and before tracking began
-
-Each project's page has **Time spent**: tracked hours month by month since tracking began, the
-first and last day worked, and a CSV of every stretch. It answers "how much time went into this?"
-for a client, a partner or an investor. `ledger spent NAME` prints the same.
-
-Work from before you used Ledger can be estimated from commit times. Only your own commits:
-
-```sh
-git -C path/to/repo log --all --no-merges --author="you@example.com" --format=%aI \
-  | ledger estimate git NAME
-```
-
-Commits less than two hours apart make one stretch, counted from half an hour before its first
-commit (`--gap` and `--lead` change both). Only days before the project's first tracked activity
-are estimated, so nothing is counted twice, and running it again replaces the last estimate.
-Estimates are never billed and never on the Time page: they show only in Time spent and its CSV,
-always marked "estimated from git". `ledger estimate clear NAME` removes them.
-
-Set `history_url` (e.g. `https://tracker.example.com/p/{project}`) to link Time spent to each
-project's history elsewhere.
 
 ## Automated sessions
 

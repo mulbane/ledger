@@ -3,7 +3,7 @@
 **A work ledger for your AI coding sessions.** Claude Code, Codex or any assistant that speaks MCP
 record where each ticket stands, decisions to post, questions to take into your next conversation,
 and time per ticket. You get a board with today's work, a standup ready to read out each morning,
-and billable time in 15-minute steps.
+and billable time, rounded fairly and ready for whatever time tracker you use.
 
 It keeps **references, not content**: ticket ids, states and short next steps, never your code or
 the ticket's details, which stay in your tracker. Your data stays on your own disk.
@@ -40,24 +40,27 @@ after you trust its hooks once with `/hooks`). It's safe to run again. Running L
 server instead, or connecting by hand? See [connecting](docs/connecting.md).
 
 **4. Add a project.** On **Projects**, add one with the folder name of its repo (that's how
-sessions are matched to it) and, if you work for more than one client, its client. Start a session in that repo and ask it for the brief.
+sessions are matched to it) and, if you work for more than one client, its client. Start a session in that repo and ask it for the brief. A client's own settings (its time tracker,
+standups, tickets) open from **⚙ settings** next to its name.
 
 To try it with made-up data first: `docker exec ledger ledger seed-demo`, then sign in as
 `demo` / `demo`.
 
 ## What it does
 
-- **Where each ticket stands.** Sessions hand off a ticket, its state and a short next step; the next
-  session starts from there.
-- **Decisions and questions.** Decisions to post to your tracker, and questions to take into your next
-  conversation, are kept until you're done with them.
-- **Standups.** A short draft each weekday from what moved and where the time went, ready before your
-  standup. See [standups](docs/standups.md).
-- **Time per ticket** from session activity, rounded fairly to billable steps (the day's total, not each entry), with corrections and meetings,
-  for whatever time tracker each client uses. See [time tracking](docs/time-tracking.md).
-- **Time spent on a project** over its whole life, month by month, as a page and a CSV, with work
-  from before you used Ledger estimated from commit history and always marked as an estimate.
-- **Several clients.** Projects belong to clients, and every page shows one client at a time, or all of them together on Today, Time and the week, with a subtotal per client. A client can be part of another (a product inside your company, an engagement inside a consulting firm), counted in both, and each client has its own standup days. A client that doesn't work in tickets (your own company, say) gets its time by project and no standup. Archive a client you've stopped working for, and its history stays exportable.
+- **Where each ticket stands.** Sessions hand off a ticket, its state and a short next step; the
+  next session starts from there.
+- **Decisions and questions** to post to your tracker or take into your next conversation, kept
+  until you're done with them.
+- **Standups** short enough to say out loud, ready on Today before the meeting: daily, weekly or
+  every other week, per client. See [standups](docs/standups.md).
+- **Time per ticket** from session activity, rounded fairly, for whatever time tracker each client
+  uses. Enter it by hand from the ready-made rows, or let a session do it. What was billed and what
+  Ledger saw are both kept. See [time tracking](docs/time-tracking.md).
+- **Time spent on a project** over its whole life, with work from before you used Ledger estimated
+  from commit history (always marked as an estimate).
+- **Several clients**, one at a time or all together, a client inside another (a product inside your
+  company), clients that don't work in tickets, archiving. See [clients](docs/clients.md).
 
 ## Your data
 
@@ -101,7 +104,8 @@ stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.1.0`), or `:0
 - [Connecting](docs/connecting.md): the MCP address for each way of running Ledger, and setup by hand
 - [Starting with your history](docs/backfill.md): past sessions' time and where tickets stood
 - [Troubleshooting](docs/troubleshooting.md): the setup code, Connect, the time hook, permissions
-- [Scheduled sessions](docs/scheduled-sessions.md): standups and a weekly time check, run on a schedule by the assistant you're signed in to
+- [Clients](docs/clients.md): time trackers, a client inside another, clients without tickets, archiving
+- [Scheduled sessions](docs/scheduled-sessions.md): a standup written each morning by the assistant you're signed in to
 - [Configuration](docs/configuration.md): every setting and its default
 - [Sign-in and security](docs/authentication.md): local accounts, OIDC, tokens, what's protected
 - [Installing with pip](docs/install-pip.md), and [running on Kubernetes](docs/deploy-kubernetes.md)
