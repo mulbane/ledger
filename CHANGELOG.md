@@ -4,6 +4,12 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- Fair rounding: a day's exact total rounds to the nearest step and is shared out across its
+  entries by largest remainder, so short entries don't each round up (`round_mode`, default
+  `nearest`; `up`, `down`, or `each` for the old per-entry rule). Step and mode can be set per
+  client. Days already entered keep the rounding they were entered with. Entries copied from a
+  tracker can be marked exact (`correct_time(..., exact=true)`) and keep their minutes.
+  **Upgrading:** set `round_mode = "each"` to keep the old rule.
 - Sub-clients: a client can be part of another, keeping its own views while its time also counts in
   the other's, with a subtotal per client (`ledger client parent`). Standup days per client
   (`ledger client standup`), with `standup_weekdays` as the default.

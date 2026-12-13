@@ -30,6 +30,11 @@
     <span class="why">How each entry reads: {ticket}, {title}, {note} and {project} are filled in.</span>
     <label for="t-map">Project names in the tracker</label><textarea id="t-map" name="projects" rows="{{ [client_projects|length, 2]|max }}" placeholder="{% for n in client_projects %}{{ n }} = …{{ '&#10;' if not loop.last }}{% endfor %}">{% for k, v in tracker.projects.items() %}{{ k }} = {{ v }}{{ "\n" if not loop.last }}{% endfor %}</textarea>
     <span class="why">Only where they differ, one per line: <code>ledger project = tracker project</code>.</span>
+    <label for="t-round">Round to</label>
+    <select id="t-round" name="round_minutes">{% for m in (1, 5, 6, 10, 15, 30) %}<option value="{{ m }}" {{ "selected" if tracker.round_minutes == m }}>{{ m }} minute{{ "s" if m != 1 }}</option>{% endfor %}</select>
+    <label for="t-mode">Rounding</label>
+    <select id="t-mode" name="round_mode">{% for m, label in (("nearest", "fair: the day's total to the nearest step"), ("up", "up"), ("down", "down"), ("each", "each entry on its own")) %}<option value="{{ m }}" {{ "selected" if tracker.round_mode == m }}>{{ label }}</option>{% endfor %}</select>
+    <span class="why">Fair rounding shares the day's rounded total out across its entries, so it stays within one step of the exact time and short entries don't each round up.</span>
     <button type="submit">Save</button>
   </form></details>
 </section>{% endif %}

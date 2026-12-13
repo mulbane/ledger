@@ -389,10 +389,18 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=WRITE, structured_output=False)
     def correct_time(
-        ctx: Context, project: str, start: str, end: str, tracker_id: str = "", note: str = ""
+        ctx: Context,
+        project: str,
+        start: str,
+        end: str,
+        tracker_id: str = "",
+        note: str = "",
+        exact: bool = False,
     ) -> str:
         """The user's correction of computed time (ISO times with a timezone): replaces whatever
-        was computed in that stretch, like the Correct button. Only when they ask for it."""
+        was computed in that stretch, like the Correct button. Only when they ask for it.
+        `exact`: copied from the time tracker as it is there (a day entered before Ledger knew
+        about it): its minutes are kept, not rounded, so Ledger matches the tracker."""
 
         def fn(db):
             t = timetrack.add_entry(
@@ -402,9 +410,10 @@ def build(*, trusted: bool = False) -> MCPServer:
                 datetime.fromisoformat(end),
                 tracker_id or None,
                 note or None,
+                exact=exact,
             )
             db.flush()
-            return {"corrected": True, "id": t.id}
+            return {"corrected": True, "id": t.id, "exact": exact}
 
         return run(ctx, fn)
 

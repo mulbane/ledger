@@ -21,11 +21,11 @@ from .rules import (
     Block,
     branch_label,
     possible_time,
+    round_day,
     subtract,
     ticket_in_branch,
     tidy,
     time_blocks,
-    to_quarters,
 )
 from .service import (
     WriteRefused,
@@ -263,18 +263,39 @@ def day_own(db: Session, client: str | None, d: date) -> dict:
             "start": a,
             "end": b,
             "minutes": (b - a).total_seconds() / 60,
+            "exact": bool(getattr(t, "exact", False)),
         }
         for t, a, b in pieces
     ]
     exact = sum(r["minutes"] for r in rows)
     # What's shown, totalled and entered into a time tracker is in whole steps (quarter hours).
-    rows = to_quarters(
-        rows,
-        s.round_minutes,
+    rounding = _tracker(db, client) if client else {}
+    step = rounding.get("round_minutes") or s.round_minutes
+    mode = rounding.get("round_mode") or s.round_mode
+    exact_rows = rows
+    rows = round_day(
+        exact_rows,
+        step,
+        mode,
         until=end,
         join_gap=s.join_gap_minutes,
         drop_under_half=s.drop_under_half,
     )
+    if mode != "each" and client:
+        # A day already entered under the old rule (each row on its own) stays as it was
+        # entered: a change of rounding isn't a change of work.
+        was = db.scalar(select(TogglDay).where(TogglDay.client == client, TogglDay.day == d))
+        if was is not None and was.rows_hash != rows_hash(rows):
+            old = round_day(
+                exact_rows,
+                step,
+                "each",
+                until=end,
+                join_gap=s.join_gap_minutes,
+                drop_under_half=s.drop_under_half,
+            )
+            if was.rows_hash == rows_hash(old):
+                rows, mode = old, "each"
     rows.sort(key=lambda r: r["start"])
     mine_events = [e for e in events if e.project_id in ids]
     for r in rows:  # time without a ticket: say which branch it came from, when that's safe to say
@@ -311,6 +332,8 @@ def day_own(db: Session, client: str | None, d: date) -> dict:
         "untracked": {p: ", ".join(n) for p, n in untracked.items()},
         "minutes": sum(r["minutes"] for r in rows),
         "exact_minutes": exact,
+        "round_minutes": step,
+        "round_mode": mode,
         "unassigned": unassigned,
         "proposals": proposals,
         "possible": possible,
@@ -415,7 +438,10 @@ def add_entry(
     end: datetime,
     tracker_id: str | None = None,
     note: str | None = None,
+    exact: bool = False,
 ) -> TimeEntry:
+    """Time entered or corrected by hand. `exact`: copied from the time tracker as it is there
+    (a day entered before Ledger knew about it), so its minutes are kept, never rounded."""
     if end <= start:
         raise WriteRefused("The end must be after the start.")
     if end - start > timedelta(hours=12):
@@ -425,7 +451,12 @@ def add_entry(
         check_text("note", note, limit=140)
     p = writable(db, project)
     t = TimeEntry(
-        project=p, tracker_id=tid, note=(note or "").strip() or None, start=start, end=end
+        project=p,
+        tracker_id=tid,
+        note=(note or "").strip() or None,
+        start=start,
+        end=end,
+        exact=exact,
     )
     db.add(t)
     return t
@@ -544,6 +575,12 @@ def _day_group(db: Session, d: date, clients: list[str], label: str) -> dict:
         "untracked": untracked,
         "minutes": sum(v["minutes"] for v in views),
         "exact_minutes": sum(v["exact_minutes"] for v in views),
+        "round_minutes": views[0]["round_minutes"]
+        if len({v["round_minutes"] for v in views}) == 1
+        else None,
+        "round_mode": views[0]["round_mode"]
+        if len({v["round_mode"] for v in views}) == 1
+        else None,
         "unassigned": views[0]["unassigned"],
         "proposals": [p for v in views for p in v["proposals"]],
         "possible": [p for v in views for p in v["possible"]],

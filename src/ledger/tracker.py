@@ -44,6 +44,8 @@ def get(db: Session, client: str | None) -> dict:
         "where": saved.get("where") or "",
         "projects": saved.get("projects") or {},
         "description": saved.get("description") or DEFAULT_DESCRIPTION,
+        "round_minutes": int(saved.get("round_minutes") or settings().round_minutes),
+        "round_mode": saved.get("round_mode") or settings().round_mode,
     }
 
 
@@ -55,8 +57,13 @@ def save(
     where: str | None = None,
     projects: dict[str, str] | None = None,
     description: str | None = None,
+    round_minutes: int | None = None,
+    round_mode: str | None = None,
 ) -> dict:
-    """Change a client's tracker; None leaves a field as it is, "" clears it."""
+    """Change a client's tracker; None leaves a field as it is, "" clears it. `round_minutes`
+    and `round_mode` say how its time rounds (0 or "" back to the instance's)."""
+    from .rules import ROUND_MODES, ROUND_STEPS
+
     current = {**get(db, client)}
     row = db.get(Meta, _key(client))
     saved = json.loads(row.value) if row else {}
@@ -81,6 +88,14 @@ def save(
                 check_text("project", v, limit=100)
                 clean[k] = v
         saved["projects"] = clean
+    if round_minutes is not None:
+        if round_minutes and round_minutes not in ROUND_STEPS:
+            raise WriteRefused("Round to one of " + ", ".join(map(str, ROUND_STEPS)) + " minutes.")
+        saved["round_minutes"] = round_minutes or None
+    if round_mode is not None:
+        if round_mode and round_mode not in ROUND_MODES:
+            raise WriteRefused("Rounding is one of " + ", ".join(ROUND_MODES) + ".")
+        saved["round_mode"] = round_mode or None
     saved["client"] = client
     value = json.dumps(saved)
     if row is None:

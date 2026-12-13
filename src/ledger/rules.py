@@ -6,6 +6,7 @@ No database and no settings lookups here: callers pass the values in. Everything
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -271,8 +272,10 @@ def to_quarters(
     *,
     join_gap: int | None = None,
     drop_under_half: bool = True,
+    keep_minutes: bool = False,
 ) -> list[dict]:
     """Billable time in whole steps (quarter hours by default): nobody bills 2 minutes.
+    (`keep_minutes`: only join stretches, keeping their exact start, end and minutes worked.)
 
     1. Stretches of the same project, ticket and note less than `join_gap` minutes apart join.
     2. Each joined stretch's time worked (not the gaps) rounds to the nearest `step`; under half a
@@ -292,6 +295,10 @@ def to_quarters(
             prev["worked"] += row["minutes"]
         else:
             runs.append({**row, "worked": row["minutes"]})
+    if keep_minutes:
+        return [
+            {**{k: v for k, v in r.items() if k != "worked"}, "minutes": r["worked"]} for r in runs
+        ]
     out: list[dict] = []
     for run in runs:
         steps = int((run["worked"] + step / 2) // step)
@@ -317,6 +324,70 @@ def to_quarters(
                 item["start"], item["end"] = item["start"] - shift, limit
             limit = item["start"]
     return out
+
+
+ROUND_MODES = ("nearest", "up", "down", "each")
+ROUND_STEPS = (1, 2, 3, 5, 6, 10, 12, 15, 20, 30, 60)
+
+
+def round_day(
+    rows: list[dict],
+    step: int = QUARTER,
+    mode: str = "nearest",
+    until: datetime | None = None,
+    *,
+    join_gap: int | None = None,
+    drop_under_half: bool = True,
+) -> list[dict]:
+    """A day's billable rows in whole `step`s, fairly.
+
+    1. Stretches of the same project, ticket and note less than `join_gap` minutes apart join.
+    2. The day's total: its exact minutes rounded to a whole step, to the nearest (`mode`
+       "nearest": no lean either way), up or down.
+    3. Those steps are shared out by largest remainder: each stretch gets its whole steps, and
+       the ones left go to the stretches with the biggest leftover. So the rows add up to the
+       rounded total, which stays within one step of the exact time, and short stretches don't
+       each round up. A stretch left with no steps isn't billed; its minutes went to the others.
+    Rows marked `exact` (copied from a time tracker) keep their own minutes and aren't counted
+    in the rounding. Mode "each" is the old rule: each stretch to the nearest step on its own."""
+    if mode == "each":
+        return to_quarters(rows, step, until, join_gap=join_gap, drop_under_half=drop_under_half)
+    exact = [r for r in rows if r.get("exact")]
+    joined = to_quarters(
+        [r for r in rows if not r.get("exact")],
+        1,
+        None,
+        join_gap=join_gap or step,
+        drop_under_half=False,
+        keep_minutes=True,
+    )
+    worked = [r["minutes"] / step for r in joined]
+    total = sum(worked)
+    target = {"up": math.ceil, "down": math.floor}.get(mode, lambda x: math.floor(x + 0.5))(
+        round(total, 6)
+    )
+    steps = [int(w) for w in worked]
+    order = sorted(range(len(joined)), key=lambda i: (-(worked[i] - steps[i]), i))
+    for i in order[: max(0, target - sum(steps))]:
+        steps[i] += 1
+    out: list[dict] = []
+    for run, n in zip(joined, steps, strict=True):
+        if n == 0:
+            continue
+        s = snap(run["start"], step)
+        if until is not None:
+            s = min(s, until - timedelta(minutes=n * step))
+        if out and s < out[-1]["end"]:
+            s = out[-1]["end"]
+        out.append({**run, "start": s, "end": s + timedelta(minutes=n * step), "minutes": n * step})
+    if until is not None:
+        limit = until
+        for item in reversed(out):
+            if item["end"] > limit:
+                shift = item["end"] - limit
+                item["start"], item["end"] = item["start"] - shift, limit
+            limit = item["start"]
+    return sorted(out + [dict(r) for r in exact], key=lambda r: r["start"])
 
 
 # ---- saying things aloud ----------------------------------------------------------------

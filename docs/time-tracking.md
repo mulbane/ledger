@@ -44,7 +44,30 @@ for as long as it ran, up to `max_reply_minutes` (90) from its prompt; a gap ove
 ends it. What a long-running session does after a notification (a background task finishing,
 another session writing) isn't counted as a reply to you. Anything you enter or correct on the Time
 page (or a session does with `correct_time`) wins where it overlaps, and not-billable stretches
-(`exclude_time`) count as nothing. Totals are rounded to `round_minutes`.
+(`exclude_time`) count as nothing.
+
+### Rounding
+
+Times are kept exactly; only what's shown, totalled and entered into a tracker is rounded, in
+steps of `round_minutes` (15 by default; 1, 5, 6, 10, 15 and 30 are common). How it rounds is
+`round_mode`:
+
+- `nearest` (the default) rounds fairly: the day's exact total goes to the nearest step, and those
+  steps are shared out across the day's entries by largest remainder. The rows always add up to
+  the day's total, which stays within one step of the exact time, and seven 9-minute stretches
+  bill as an hour, not 1h 45m.
+- `up` or `down` round the day's total that way, shared out the same.
+- `each` rounds every entry on its own to the nearest step (the rule before 0.2).
+
+Set both per client on its Projects page (Time tracker) or with
+`ledger client tracker NAME --round 6 --round-mode nearest`. The Time page shows the exact total
+next to the rounded one. A day already entered into the tracker keeps the rounding it was entered
+with, so changing the rule doesn't show it as changed.
+
+A day entered into the tracker before Ledger knew about it can be copied in exactly: correct each
+of the tracker's entries with `correct_time(..., exact=true)`, exclude the rest, and mark the day
+entered. Exact entries keep their minutes and aren't rounded, so Ledger matches the tracker to the
+minute.
 
 ## Codex
 

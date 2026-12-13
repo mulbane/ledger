@@ -175,6 +175,8 @@ class TimeEntry(Base):
     end: Mapped[datetime] = mapped_column(UTCDateTime)
     # From a session's record_time: waits to be kept or dropped; counts only once kept.
     proposed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Copied from a time tracker as it is there: its minutes are kept, never rounded.
+    exact: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     project: Mapped[Project] = relationship()

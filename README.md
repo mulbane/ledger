@@ -53,7 +53,7 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   conversation, are kept until you're done with them.
 - **Standups.** A short draft each weekday from what moved and where the time went, ready before your
   standup. See [standups](docs/standups.md).
-- **Time per ticket** from session activity, rounded to billable steps, with corrections and meetings,
+- **Time per ticket** from session activity, rounded fairly to billable steps (the day's total, not each entry), with corrections and meetings,
   for whatever time tracker each client uses. See [time tracking](docs/time-tracking.md).
 - **Time spent on a project** over its whole life, month by month, as a page and a CSV, with work
   from before you used Ledger estimated from commit history and always marked as an estimate.

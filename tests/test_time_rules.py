@@ -313,3 +313,53 @@ def test_branch_labels_keep_only_safe_names():
     assert branch_label("feature/abc-12-thing") is None, "a ticket: the ticket is kept instead"
     assert branch_label("spike/try-the-internal-cluster") == "another branch"
     assert branch_label("") is None
+
+
+def _rows(*minutes, gap=60):
+    from datetime import UTC, datetime, timedelta
+
+    t = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    out = []
+    for i, m in enumerate(minutes):
+        out.append(
+            {
+                "project": "api",
+                "tracker_id": f"ACME-{i}",
+                "note": None,
+                "kind": "computed",
+                "start": t,
+                "end": t + timedelta(minutes=m),
+                "minutes": m,
+            }
+        )
+        t += timedelta(minutes=m + gap)
+    return out
+
+
+def test_fair_rounding_keeps_the_day_within_one_step():
+    from ledger.rules import round_day
+
+    # Seven 9-minute stretches: each alone would round up to 15 (105 min) or drop.
+    # Fairly, 63 exact minutes become 60: four stretches get a quarter, three none.
+    rows = round_day(_rows(*[9] * 7), 15, "nearest")
+    assert sum(r["minutes"] for r in rows) == 60 and len(rows) == 4
+    assert all(r["minutes"] == 15 for r in rows)
+    # 70 exact minutes -> 75. Whole steps 1 + 2 + 0; the two left go to the biggest leftovers
+    # (25 has 0.67 of a step left, 8 has 0.53, 37 only 0.47).
+    rows = round_day(_rows(25, 37, 8), 15, "nearest")
+    assert sum(r["minutes"] for r in rows) == 75
+    assert [r["minutes"] for r in rows] == [30, 30, 15]
+    assert sum(r["minutes"] for r in round_day(_rows(25, 37, 8), 15, "down")) == 60
+    assert sum(r["minutes"] for r in round_day(_rows(25, 37, 8), 15, "up")) == 75
+    assert sum(r["minutes"] for r in round_day(_rows(25, 37, 8), 6, "nearest")) == 72
+    # The old rule, kept as "each".
+    assert sum(r["minutes"] for r in round_day(_rows(*[9] * 7), 15, "each")) == 105
+
+
+def test_exact_rows_keep_their_minutes():
+    from ledger.rules import round_day
+
+    rows = _rows(25, 47)
+    rows[1]["exact"] = True
+    out = round_day(rows, 15, "nearest")
+    assert [r["minutes"] for r in out] == [30, 47]

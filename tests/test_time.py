@@ -603,3 +603,63 @@ def test_one_reply_counts_at_most_its_limit():
         t + timedelta(days=1),
     )
     assert [(b.start, b.end) for b in blocks] == [(t, t + rules.MAX_REPLY)]
+
+
+def test_a_day_entered_under_the_old_rounding_stays_as_entered(s, monkeypatch):
+    """Changing how time rounds isn't a change of work: a day already in the tracker keeps the
+    rounding it was entered with, so it doesn't show as changed."""
+    from ledger import tracker
+
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    t = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        tracker.save(db, "Acme Robotics", name="Harvest", round_mode="each")
+        for i in range(7):  # seven 9-minute stretches: 105 minutes each on its own, 60 fairly
+            a = t + timedelta(hours=i)
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-1",
+                session_id=f"s{i}",
+                event="UserPromptSubmit",
+                at=a,
+            )
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-1",
+                session_id=f"s{i}",
+                event="Stop",
+                at=a + timedelta(minutes=9),
+            )
+        db.commit()
+        assert timetrack.day(db, "Acme Robotics", d)["minutes"] == 105
+        timetrack.mark_entered(db, "Acme Robotics", d, source="test", settled=True)
+        db.commit()
+        tracker.save(db, "Acme Robotics", round_mode="nearest")
+        db.commit()
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 105 and not v["entered"]["changed"] and v["round_mode"] == "each"
+        other = d - timedelta(days=1)  # a day not yet entered rounds fairly
+        a = datetime.combine(other, datetime.min.time(), tzinfo=tz).replace(hour=9)
+        for i in range(7):
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-1",
+                session_id=f"o{i}",
+                event="UserPromptSubmit",
+                at=a + timedelta(hours=i),
+            )
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-1",
+                session_id=f"o{i}",
+                event="Stop",
+                at=a + timedelta(hours=i, minutes=9),
+            )
+        db.commit()
+        assert timetrack.day(db, "Acme Robotics", other)["minutes"] == 60

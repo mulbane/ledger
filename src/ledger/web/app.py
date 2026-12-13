@@ -489,6 +489,8 @@ async def client_tracker(request: Request):
                 where=f.get("where", ""),
                 description=f.get("description", ""),
                 projects=tracker.parse_mapping(f.get("projects", "")),
+                round_minutes=int(f.get("round_minutes") or 0),
+                round_mode=f.get("round_mode", ""),
             )
         note = f"Saved where {client}'s time goes."
     except (service.WriteRefused, LookupError) as e:

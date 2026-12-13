@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     # The longest one reply counts, from its prompt.
     max_reply_minutes: int = 90
     round_minutes: int = 15
+    # How a day rounds to round_minutes: "nearest" (the day's total to the nearest step, shared
+    # out by largest remainder: fair, no lean), "up", "down", or "each" (every row on its own).
+    round_mode: str = "nearest"
     drop_under_half: bool = True
     join_gap_minutes: int = 15
     possible_gap_minutes: int = 60  # quick prompts this close together: possible time; 0: off
