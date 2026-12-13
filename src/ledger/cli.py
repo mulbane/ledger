@@ -35,6 +35,10 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("alembic.runtime.plugins").setLevel(logging.WARNING)
 user_app = typer.Typer(no_args_is_help=True, help="People who sign in to the board (local auth).")
 app.add_typer(user_app, name="user")
+client_app = typer.Typer(
+    no_args_is_help=True, help="Clients: archive one you've stopped working for."
+)
+app.add_typer(client_app, name="client")
 db_app = typer.Typer(no_args_is_help=True, help="The database itself.")
 app.add_typer(db_app, name="db")
 
@@ -167,6 +171,50 @@ def configure(
             )
     except (service.WriteRefused, LookupError) as e:
         _fail(str(e))
+
+
+@client_app.command("archive")
+def client_archive(name: str):
+    """Archive a client you've stopped working for: off the chips, Today and Time; its
+    projects read-only; its history kept (Past clients on the Projects page)."""
+    from . import service
+    from .db import session
+
+    try:
+        with session() as db:
+            done = service.archive_client(db, name, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    typer.echo(f'{done} archived. Export it with `ledger export all --client "{done}"`.')
+
+
+@client_app.command("unarchive")
+def client_unarchive(name: str):
+    """Bring an archived client back."""
+    from . import service
+    from .db import session
+
+    try:
+        with session() as db:
+            done = service.unarchive_client(db, name, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    typer.echo(f"{done} is back.")
+
+
+@client_app.command("list")
+def client_list():
+    """Clients, and which are archived."""
+    from . import service
+    from .db import session
+
+    with session() as db:
+        active = sorted({p.client for p in service.projects(db) if p.client})
+        past = service.archived_client_names(db)
+    for c in active:
+        typer.echo(c)
+    for c in past:
+        typer.echo(f"{c} (archived)")
 
 
 @token_app.command("new")
@@ -390,7 +438,7 @@ def export_cmd(
     what: str = typer.Argument(..., help="time (CSV) or all (JSON)"),
     since: str = typer.Option("", help="time: first day, YYYY-MM-DD (default: 30 days ago)"),
     until: str = typer.Option("", help="time: last day, YYYY-MM-DD (default: today)"),
-    client: str = typer.Option("", help="time: one client (default: every client)"),
+    client: str = typer.Option("", help="One client (default: every client)"),
     output: str = typer.Option("", "--output", "-o", help="A file (default: print it)"),
 ):
     """Your data out: billed time as CSV, or every record as JSON (no passwords or tokens)."""
@@ -412,7 +460,7 @@ def export_cmd(
             if what == "time":
                 text = export.time_csv(db, client or None, start, end)
             elif what == "all":
-                text = json.dumps(export.everything(db), indent=1) + "\n"
+                text = json.dumps(export.everything(db, client=client or None), indent=1) + "\n"
             else:
                 _fail("Export `time` (CSV) or `all` (JSON).")
         except service.WriteRefused as e:

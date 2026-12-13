@@ -8,7 +8,7 @@ import io
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import inspect, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from . import __version__, service, timetrack, work
@@ -66,10 +66,12 @@ def _days(start: date, end: date) -> list[date]:
 def time_rows(db: Session, client: str | None, start: date, end: date) -> list[dict]:
     """Billed time, one row per stretch, in local time; every client unless one is named."""
     tz = ZoneInfo(settings().timezone)
-    clients = sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
+    clients = sorted(
+        {p.client or timetrack.NO_CLIENT for p in service.projects(db, include_archived=True)}
+    )
     if client:
         clients = [c for c in clients if c.lower() == client.lower()]
-    titles = work.titles(db, [p.id for p in service.projects(db)])
+    titles = work.titles(db, [p.id for p in service.projects(db, include_archived=True)])
     out = []
     for d in _days(start, end):
         for c in clients:
@@ -111,16 +113,33 @@ def _value(v):
     return v
 
 
-def everything(db: Session) -> dict:
-    """Every record, table by table, as stored (times in UTC)."""
+def everything(db: Session, client: str | None = None) -> dict:
+    """Every record, table by table, as stored (times in UTC); only one client's with `client`
+    (an archived one included)."""
+    ids = None
+    if client:
+        ids = {
+            p.id
+            for p in service.projects(db, include_archived=True)
+            if (p.client or "").lower() == client.strip().lower()
+        }
     data = {}
     for model in TABLES:
         cols = [c.key for c in inspect(model).column_attrs]
-        rows = db.scalars(select(model).order_by(*inspect(model).primary_key)).all()
+        q = select(model).order_by(*inspect(model).primary_key)
+        if ids is not None:
+            if model is Project:
+                q = q.where(Project.id.in_(ids or [0]))
+            elif "project_id" in cols:
+                q = q.where(model.project_id.in_(ids or [0]))
+            elif model in (StandupNote, TogglDay):
+                q = q.where(func.lower(model.client) == client.strip().lower())
+        rows = db.scalars(q).all()
         data[model.__tablename__] = [{c: _value(getattr(r, c)) for c in cols} for r in rows]
     return {
         "ledger_version": __version__,
         "exported_at": datetime.now(UTC).isoformat(),
         "timezone": settings().timezone,
+        "client": client,
         "tables": data,
     }

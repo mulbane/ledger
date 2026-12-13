@@ -27,7 +27,7 @@ from .rules import (
     time_blocks,
     to_quarters,
 )
-from .service import WriteRefused, check_cap, check_text, find, log, projects
+from .service import WriteRefused, check_cap, check_text, log, projects, writable
 from .service import tracker_id as _tracker_id
 from .sources.claude_code import EVENTS
 
@@ -43,7 +43,7 @@ def _tz() -> ZoneInfo:
 
 def _project_for(db: Session, folder: str) -> Project | None:
     folder = folder.strip().lower()
-    for p in projects(db):
+    for p in projects(db, include_archived=True):  # an archived client's folders stay its own
         if folder in {d.lower() for d in p.dirs or []}:
             return p
     return None
@@ -52,7 +52,12 @@ def _project_for(db: Session, folder: str) -> Project | None:
 def _mine(db: Session, client: str | None) -> list[Project]:
     if client == ALL:
         return list(projects(db))
-    return [p for p in projects(db) if (p.client or NO_CLIENT) == (client or NO_CLIENT)]
+    # A client named explicitly may be archived (its time is still exported).
+    return [
+        p
+        for p in projects(db, include_archived=True)
+        if (p.client or NO_CLIENT) == (client or NO_CLIENT)
+    ]
 
 
 def mine(db: Session, client: str | None) -> list[Project]:
@@ -387,7 +392,7 @@ def add_entry(
     tid = _tracker_id(tracker_id, required=False)
     if note:
         check_text("note", note, limit=140)
-    p = find(db, project)
+    p = writable(db, project)
     t = TimeEntry(
         project=p, tracker_id=tid, note=(note or "").strip() or None, start=start, end=end
     )
@@ -455,7 +460,7 @@ def keep(db: Session, entry_id: int, keep_it: bool) -> None:
 def assign(db: Session, folder: str, project: str) -> int:
     """A folder that matched nothing belongs to `project`: remembered on the project, and its
     time, past and future, moves with it."""
-    p = find(db, project)
+    p = writable(db, project)
     dirs = list(p.dirs or [])
     if folder.lower() not in {d.lower() for d in dirs}:
         p.dirs = [*dirs, folder]

@@ -26,6 +26,7 @@ from .service import (
     free_text,
     log,
     projects,
+    writable,
 )
 from .service import state as _state
 from .service import tracker_id as _tracker_id
@@ -89,7 +90,7 @@ def record(
             check_text(k, v, limit=settings().standup_part_max)
     when = backfill_time(at)
     check_cap(db)
-    p = find(db, name)
+    p = writable(db, name)
     if title:
         set_title(db, p, tid, title)
     h = Handoff(
@@ -416,7 +417,7 @@ def record_decision(db: Session, name: str, *, tracker_id: str, text: str, sourc
         raise WriteRefused("The decision is empty.")
     check_text("text", text, limit=settings().decision_max)
     check_cap(db)
-    p = find(db, name)
+    p = writable(db, name)
     d = Decision(project=p, tracker_id=tid, text=text, source=source)
     db.add(d)
     log(db, source, "decision", p.name, tid)
@@ -560,7 +561,7 @@ def record_question(
         check_text("ask", ask, limit=80)
     tid = _tracker_id(tracker_id, required=False)
     check_cap(db)
-    p = find(db, name)
+    p = writable(db, name)
     q = Question(project=p, tracker_id=tid, text=text, ask=ask or None, source=source)
     db.add(q)
     log(db, source, "question", p.name, tid or "")

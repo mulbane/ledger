@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import Project, WriteLog
+from .models import Meta, Project, WriteLog
 from .rules import sensitive
 
 #: Writes from these sources are sessions, never the owner.
@@ -75,16 +75,95 @@ def free_text(kind: str, what: str) -> None:
 # ---- projects -----------------------------------------------------------------------------
 
 
-def projects(db: Session) -> list[Project]:
-    return list(db.scalars(select(Project).order_by(Project.priority, Project.name)))
+def projects(db: Session, *, include_archived: bool = False) -> list[Project]:
+    """Projects in priority order; an archived client's projects only when asked for (#12)."""
+    rows = list(db.scalars(select(Project).order_by(Project.priority, Project.name)))
+    if include_archived:
+        return rows
+    gone = archived_clients(db)
+    return [p for p in rows if (p.client or "").lower() not in gone]
 
 
 def find(db: Session, name: str) -> Project:
+    """Any project by name, an archived client's included: reading is always allowed."""
     key = (name or "").strip().lower()
     p = db.scalar(select(Project).where(func.lower(Project.name) == key)) if key else None
     if p is None:
         raise LookupError(f"No project named {name!r}.")
     return p
+
+
+def writable(db: Session, name: str) -> Project:
+    """A project that may be changed: not one of an archived client's."""
+    p = find(db, name)
+    if p.client and p.client.lower() in archived_clients(db):
+        raise WriteRefused(
+            f"{p.name} belongs to {p.client}, which is archived: unarchive the client to change "
+            "its projects."
+        )
+    return p
+
+
+# ---- archived clients (#12) -----------------------------------------------------------------
+
+ARCHIVED_KEY = "archived_clients"
+
+
+def archived_clients(db: Session) -> set[str]:
+    """Clients you've stopped working for, lower-cased."""
+    import json
+
+    row = db.get(Meta, ARCHIVED_KEY)
+    return {c.lower() for c in json.loads(row.value)} if row else set()
+
+
+def archived_client_names(db: Session) -> list[str]:
+    """Archived clients as spelled on their projects."""
+    gone = archived_clients(db)
+    return sorted(
+        {
+            p.client
+            for p in projects(db, include_archived=True)
+            if p.client and p.client.lower() in gone
+        }
+    )
+
+
+def _set_archived(db: Session, names: set[str]) -> None:
+    import json
+
+    row = db.get(Meta, ARCHIVED_KEY)
+    value = json.dumps(sorted(names))
+    if row is None:
+        db.add(Meta(key=ARCHIVED_KEY, value=value))
+    else:
+        row.value = value
+
+
+def archive_client(db: Session, client: str, *, source: str) -> str:
+    """The client leaves the chips, Today and Time; its projects become read-only; its history
+    stays under Past clients. Returns the client's name as spelled on its projects."""
+    name = next(
+        (p.client for p in projects(db) if p.client and p.client.lower() == client.strip().lower()),
+        None,
+    )
+    if name is None:
+        raise WriteRefused(f"No active client named {client!r}.")
+    check_cap(db)
+    _set_archived(db, archived_clients(db) | {name.lower()})
+    log(db, source, "archive", None, name)
+    return name
+
+
+def unarchive_client(db: Session, client: str, *, source: str) -> str:
+    gone = archived_clients(db)
+    if client.strip().lower() not in gone:
+        raise WriteRefused(f"{client!r} isn't archived.")
+    name = next(c for c in archived_client_names(db) if c.lower() == client.strip().lower())
+    check_cap(db)
+    _set_archived(db, gone - {client.strip().lower()})
+    log(db, source, "unarchive", None, name)
+    return name
 
 
 def client_name(db: Session, client: str) -> str:
@@ -155,7 +234,7 @@ def claim_folders(db: Session, p: Project) -> int:
 
 def update_project(db: Session, name: str, *, source: str, **fields) -> Project:
     check_cap(db)
-    p = find(db, name)
+    p = writable(db, name)
     bad = set(fields) - ({"next_step"} | OWNER_ONLY_FIELDS)
     if bad:
         raise WriteRefused(f"Unknown field(s): {', '.join(sorted(bad))}.")

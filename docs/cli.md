@@ -17,6 +17,8 @@ ledger export time --since 2026-01-01 --until 2026-01-31 -o time.csv   # billed 
 ledger export all -o ledger.json        # every record as JSON (no passwords or tokens)
 ledger db move --to <database URL>    # copy everything to another database (--force: replace)
 ledger seed-demo                  # made-up demo data and a demo / demo user
+ledger client archive <name>      # a client you stopped working for: off Today/Time, read-only, kept under Past clients
+ledger client unarchive <name>    # bring it back (ledger client list shows both)
 ```
 
 Example Kubernetes manifests (placeholders only) are in [`deploy/kubernetes/`](../deploy/kubernetes/).

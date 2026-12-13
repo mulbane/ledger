@@ -131,11 +131,16 @@ def _needs_you() -> int:
 
         since = datetime.now(UTC) - timedelta(days=7)
         with session() as db:
+            active = [p.id for p in service.projects(db)] or [0]  # not archived clients'
             decisions = db.scalar(
-                select(func.count()).select_from(Decision).where(Decision.posted_at.is_(None))
+                select(func.count())
+                .select_from(Decision)
+                .where(Decision.posted_at.is_(None), Decision.project_id.in_(active))
             )
             proposals = db.scalar(
-                select(func.count()).select_from(TimeEntry).where(TimeEntry.proposed.is_(True))
+                select(func.count())
+                .select_from(TimeEntry)
+                .where(TimeEntry.proposed.is_(True), TimeEntry.project_id.in_(active))
             )
             folders = db.scalar(
                 select(func.count(func.distinct(ActivityEvent.dir))).where(
@@ -434,7 +439,40 @@ def projects_page(request: Request, note: str = ""):
             clients=sorted({p.client for p in service.projects(db) if p.client}),
             note=note,
             now=datetime.now(UTC),
+            export_start=(date.today() - timedelta(days=365)).isoformat(),
+            export_end=date.today().isoformat(),
+            past=[
+                {
+                    "name": c,
+                    "projects": [
+                        p.name for p in service.projects(db, include_archived=True) if p.client == c
+                    ],
+                }
+                for c in service.archived_client_names(db)
+            ],
         )
+
+
+@app.post("/clients/archive")
+async def client_archive(request: Request):
+    """Archive a client you've stopped working for (#12), or bring one back."""
+    auth.actor(request)
+    f = await _form(request)
+    name = (f.get("client") or "").strip()
+    try:
+        with session() as db:
+            if f.get("action") == "unarchive":
+                done = service.unarchive_client(db, name, source="board")
+                note = f"{done} is back."
+            else:
+                done = service.archive_client(db, name, source="board")
+                note = (
+                    f"{done} is archived: it's under Past clients below, where you can export "
+                    "its records or bring it back."
+                )
+    except service.WriteRefused as e:
+        note = str(e)
+    return RedirectResponse("/projects?" + urlencode({"note": note}) + "#past", 303)
 
 
 @app.post("/projects")
@@ -960,15 +998,17 @@ def export_time(request: Request, start: str = "", end: str = "", client: str = 
 
 
 @app.get("/export/ledger.json")
-def export_all(request: Request):
-    """Every record as JSON (no passwords, tokens or instance secrets)."""
+def export_all(request: Request, client: str = ""):
+    """Every record as JSON (no passwords, tokens or instance secrets); one client's with
+    `?client=`."""
     import json
 
     from .. import export
 
     with session() as db:
-        data = export.everything(db)
-    name = f"ledger-{_day(None).isoformat()}.json"
+        data = export.everything(db, client=client or None)
+    slug = "".join(ch if ch.isalnum() else "-" for ch in client.lower()).strip("-")
+    name = f"ledger-{slug + '-' if slug else ''}{_day(None).isoformat()}.json"
     return PlainTextResponse(
         json.dumps(data, indent=1),
         media_type="application/json",

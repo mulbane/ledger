@@ -19,6 +19,19 @@
   </div>
   {% endfor %}
 </section>{% endif %}
+{% if client and client != ALL and client_names|length >= 1 and rows %}<section class="card">
+  <details><summary><strong>Stopped working for {{ client }}?</strong> <span class="why">archive the client</span></summary>
+  <p class="why" style="margin-top:10px">Archiving takes {{ client }} off the chips, Today and Time, and makes its projects read-only (sessions can't change them). Its history stays under Past clients, where you can export it or bring it back.</p>
+  <form method="post" action="/clients/archive" class="inline"><input type="hidden" name="client" value="{{ client }}"><button type="submit">Archive {{ client }}</button></form>
+  </details>
+</section>{% endif %}
+{% if past %}<section class="card" id="past">
+  <h2>Past clients</h2>
+  {% for c in past %}<div class="row"><span><strong>{{ c.name }}</strong></span>
+    <span>{% for n in c.projects %}<a href="/projects/{{ n|urlencode }}">{{ n }}</a>{{ ", " if not loop.last }}{% endfor %}<br>
+      <span class="why">Export: <a href="/export/time.csv?client={{ c.name|urlencode }}&start={{ export_start }}&end={{ export_end }}">time (CSV, last 12 months)</a> · <a href="/export/ledger.json?client={{ c.name|urlencode }}">everything (JSON)</a></span></span>
+    <span><form method="post" action="/clients/archive" style="margin:0"><input type="hidden" name="client" value="{{ c.name }}"><input type="hidden" name="action" value="unarchive"><button type="submit" class="small">Bring back</button></form></span></div>{% endfor %}
+</section>{% endif %}
 <section class="card" id="add">
   <details {{ "open" if not rows }}><summary><strong>Add project</strong> <span class="why">name, client, folders, priority</span></summary>
   <form method="post" action="/projects" class="stack" style="margin-top:12px">

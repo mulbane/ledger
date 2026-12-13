@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from ledger import config, service, tokens, work
 from ledger.db import session
@@ -518,3 +518,47 @@ def test_pages_open_on_the_last_client_picked_or_the_most_recent_work(board):
     assert 'class="client on" href="?client=All%20clients">All' in board.get("/").text
     projects = board.get("/projects").text
     assert "All</a>" not in projects and "Acme Robotics" in projects, "All only where offered"
+
+
+def test_archiving_a_client(board):
+    """#12: an archived client leaves the chips, Today and Time; its projects are read-only for
+    sessions; its history stays under Past clients, exportable; bringing it back restores it."""
+    from typer.testing import CliRunner
+
+    from ledger import timetrack
+    from ledger.cli import app as cli
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "data-pipeline", client="Globex", dirs=["data-pipeline"])
+        work.record(db, "data-pipeline", tracker_id="GLX-1", state="done", source="mcp")
+        work.record_decision(db, "data-pipeline", tracker_id="GLX-1", text="Old", source="mcp")
+    r = board.post("/clients/archive", data={"client": "Globex"}, follow_redirects=False)
+    assert r.status_code == 303 and "archived" in r.headers["location"]
+    with session() as db:
+        assert [p.name for p in service.projects(db)] == ["billing-api"]
+        import pytest
+
+        with pytest.raises(service.WriteRefused, match="archived"):
+            work.record(db, "data-pipeline", tracker_id="GLX-2", state="started", source="mcp")
+        assert work.brief(db, "data-pipeline")["project"] == "data-pipeline", "reads still work"
+        # Its folders stay its own: activity there isn't another client's unmatched folder.
+        timetrack.record(db, dir="data-pipeline", branch="", session_id="s", event="prompt")
+        assert timetrack.day(db, "Acme Robotics", date.today())["unassigned"] == {}
+    with session() as db:
+        work.record_decision(db, "billing-api", tracker_id="ACME-1", text="Ship", source="mcp")
+    today = board.get("/").text
+    assert "Globex" not in today and "Acme Robotics" in today
+    assert 'title="Needs you">1<' in today, "only active clients' decisions count"
+    page = board.get("/projects").text
+    assert "Past clients" in page and "data-pipeline" in page and "Bring back" in page
+    data = board.get("/export/ledger.json?client=Globex").json()
+    assert [p["name"] for p in data["tables"]["projects"]] == ["data-pipeline"]
+    assert data["tables"]["handoffs"] and all(
+        h["project_id"] == data["tables"]["projects"][0]["id"] for h in data["tables"]["handoffs"]
+    )
+    assert "Globex (archived)" in CliRunner().invoke(cli, ["client", "list"]).output
+    assert CliRunner().invoke(cli, ["client", "unarchive", "Globex"]).exit_code == 0
+    with session() as db:
+        assert {p.name for p in service.projects(db)} == {"billing-api", "data-pipeline"}
+    assert CliRunner().invoke(cli, ["client", "archive", "Nobody"]).exit_code == 1
