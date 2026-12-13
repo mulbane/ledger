@@ -373,6 +373,7 @@ def client_tracker(
         None, "--round", help="Round to this many minutes (0: default)"
     ),
     round_mode: str = typer.Option(None, "--round-mode", help="nearest, up, down or each"),
+    entry: str = typer.Option(None, help='How time gets into it: "hand" or "session"'),
     carry: bool = typer.Option(
         None, "--carry/--no-carry", help="Carry rounding leftovers to the next day of the week"
     ),
@@ -391,6 +392,7 @@ def client_tracker(
                 or round_minutes is not None
                 or round_mode is not None
                 or carry is not None
+                or entry is not None
             ):
                 tracker.save(
                     db,
@@ -402,6 +404,7 @@ def client_tracker(
                     round_minutes=round_minutes,
                     round_mode=round_mode,
                     round_carry=carry,
+                    entry=entry,
                 )
             t = tracker.get(db, client)
     except (service.WriteRefused, LookupError) as e:
@@ -410,6 +413,7 @@ def client_tracker(
         f"{client}: {t['name'] or '(no tracker)'}" + (f" · {t['where']}" if t["where"] else "")
     )
     typer.echo(f"  description: {t['description']}")
+    typer.echo(f"  entered: {'by a session' if t['entry'] == 'session' else 'by hand'}")
     carried = ", leftovers carried through the week" if t["round_carry"] else ""
     typer.echo(f"  rounding: {t['round_minutes']} minutes, {t['round_mode']}{carried}")
     for k, v in t["projects"].items():

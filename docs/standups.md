@@ -54,7 +54,12 @@ project names where they differ from Ledger's, and how each entry's description 
 (`{ticket} {title}` by default; `{note}` and `{project}` work too). `time_tracker` sets a
 default for clients without their own.
 
-**Then ask a session** to "enter yesterday's time": it reads the day with `time_day`, which
+**By hand.** Nothing else is needed: each day's Time page shows the day's rows as the tracker
+should get them (start, end, the tracker's project, the description) with a **Copy** button, and
+**Mark as entered** once you've typed them in. Ledger keeps a copy of what went in.
+
+**Or let a session do it** ("a session enters it" in the client's tracker settings), and ask it
+to "enter yesterday's time": it reads the day with `time_day`, which
 returns the tracker and, per row, start, end, minutes, the tracker's project and the description
 to enter. First it checks what Ledger wasn't sure about against the session logs on that machine
 (timestamps only: when you prompted, when tools ran, when a background task started and

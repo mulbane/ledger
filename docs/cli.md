@@ -21,6 +21,7 @@ ledger client archive <name>      # a client you stopped working for: off Today/
 ledger client unarchive <name>    # bring it back (ledger client list shows both)
 ledger client tracker <name> --name Harvest --where "Acme workspace"   # where its time goes
 ledger client tracker <name> --round 6 --round-mode nearest --carry    # how its time rounds
+ledger client tracker <name> --entry session   # a session enters its time ("hand": you do)
 ledger client parent <name> <parent>   # part of another client: counted in its views too (leave <parent> out to undo)
 ledger client standup <name> --days mon   # its own standup days ("none" for none, --default to undo)
                                   # --every 2 --start 2026-01-05: every other week from that meeting

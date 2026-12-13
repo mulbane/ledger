@@ -7,6 +7,7 @@
   .time-row .when { font-family:var(--mono); font-size:13px; }
   .time-row .dur { text-align:right; font-weight:600; }
   .kind { font-size:11px; color:var(--muted); }
+  .enter-rows { font:12px var(--mono); background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:10px; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0; }
   form.inline input, form.inline select { min-width:0; }
   @media (max-width:560px) { .time-row { grid-template-columns:minmax(0,1fr) auto; } .time-row .when { grid-column:1 / -1; } }
 {% endblock %}
@@ -38,6 +39,20 @@ function correct(d) {  // values arrive as data attributes: any name is safe
     <span><form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="yes"><button type="submit" class="primary">Keep</button></form>
       <form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="no"><button type="submit" class="quiet">Drop</button></form></span>
   </div>{% endfor %}
+</section>{% endif %}
+{% if enter %}<section class="card" id="enter">
+  <div class="section-title"><h2>Enter in {{ enter.tracker.name }}</h2><span class="why">{% if v.entered and v.entered.changed %}changed since it was entered{% else %}not entered yet{% endif %}{% if enter.tracker.where %} · {{ enter.tracker.where }}{% endif %}</span></div>
+  <pre id="enter-rows" class="enter-rows">{% for r in enter.rows %}{{ r.start }}–{{ r.end }}  {{ r.tracker_project }}  {{ r.description }}  {{ hm(r.minutes) }}
+{% endfor %}Total  {{ enter.total }}</pre>
+  <div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <button type="button" data-copy="enter-rows">Copy</button>
+    <form method="post" action="/time/{{ v.day }}/entered" style="display:inline-flex;gap:8px;align-items:center">
+      <input type="hidden" name="client" value="{{ client }}">
+      {% if enter.open %}<label class="why"><input type="checkbox" name="as_is"> enter it as it is ({% for k, n in enter.open.items() %}{{ n }} {{ k.replace("_", " ") }}{{ ", " if not loop.last }}{% endfor %} left)</label>{% endif %}
+      <button type="submit" class="primary">Mark as entered</button>
+    </form>
+  </div>
+  {% if enter.tracker.entry != "session" %}<p class="why" style="margin-top:10px">Tip: a coding session can enter this for you, through the browser (e.g. Claude in Chrome) or {{ enter.tracker.name }}'s API, and check the total there. <a href="https://github.com/mulbane/ledger/blob/main/docs/standups.md#entering-time-into-your-time-tracker" rel="noopener">How</a></p>{% endif %}
 </section>{% endif %}
 {% set copy = v.entered.entries if v.entered else [] %}
 {% if copy %}<section class="card">

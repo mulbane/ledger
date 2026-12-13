@@ -30,6 +30,9 @@
     <span class="why">How each entry reads: {ticket}, {title}, {note} and {project} are filled in.</span>
     <label for="t-map">Project names in the tracker</label><textarea id="t-map" name="projects" rows="{{ [client_projects|length, 2]|max }}" placeholder="{% for n in client_projects %}{{ n }} = …{{ '&#10;' if not loop.last }}{% endfor %}">{% for k, v in tracker.projects.items() %}{{ k }} = {{ v }}{{ "\n" if not loop.last }}{% endfor %}</textarea>
     <span class="why">Only where they differ, one per line: <code>ledger project = tracker project</code>.</span>
+    <span>How time gets into it</span>
+    <span><label style="margin-right:12px"><input type="radio" name="entry" value="hand" {{ "checked" if tracker.entry != "session" }}> I enter it by hand</label><label><input type="radio" name="entry" value="session" {{ "checked" if tracker.entry == "session" }}> a session enters it</label></span>
+    <span class="why">By hand: each day's Time page has its rows ready to copy and a Mark as entered button. A session (through the browser, e.g. Claude in Chrome, or the tracker's API) can do it for you; the buttons stay as a fallback.</span>
     <label for="t-round">Round to</label>
     <select id="t-round" name="round_minutes">{% for m in (1, 5, 6, 10, 15, 30) %}<option value="{{ m }}" {{ "selected" if tracker.round_minutes == m }}>{{ m }} minute{{ "s" if m != 1 }}</option>{% endfor %}</select>
     <label for="t-mode">Rounding</label>

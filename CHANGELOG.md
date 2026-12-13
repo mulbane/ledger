@@ -4,6 +4,10 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- Entering time by hand: each day's Time page has its rows ready to copy in the tracker's terms and
+  a Mark as entered button, so no session or browser automation is needed. Each client's tracker
+  settings say how its time gets in (by hand, or a session enters it); by hand, the page suggests
+  how a session could do it.
 - An entered day keeps a copy of what went into the tracker and shows it first, with Ledger's own
   record folded underneath as evidence; the week counts what was billed. Days already in a
   tracker can be copied in (`mark_entered` with `entries`, migration 0005). Possible time left on

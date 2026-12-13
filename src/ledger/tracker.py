@@ -46,6 +46,9 @@ def get(db: Session, client: str | None) -> dict:
         "description": saved.get("description") or DEFAULT_DESCRIPTION,
         "round_minutes": int(saved.get("round_minutes") or settings().round_minutes),
         "round_mode": saved.get("round_mode") or settings().round_mode,
+        # How time gets into the tracker: "hand" (you type it in, from the Time page's rows) or
+        # "session" (a coding session enters it, through the browser or the tracker's API).
+        "entry": saved.get("entry") or "hand",
         "round_carry": bool(saved["round_carry"])
         if saved.get("round_carry") is not None
         else settings().round_carry,
@@ -63,6 +66,7 @@ def save(
     round_minutes: int | None = None,
     round_mode: str | None = None,
     round_carry: bool | None = None,
+    entry: str | None = None,
 ) -> dict:
     """Change a client's tracker; None leaves a field as it is, "" clears it. `round_minutes`
     and `round_mode` say how its time rounds (0 or "" back to the instance's)."""
@@ -102,6 +106,10 @@ def save(
         saved["round_mode"] = round_mode or None
     if round_carry is not None:
         saved["round_carry"] = round_carry
+    if entry is not None:
+        if entry not in ("hand", "session"):
+            raise WriteRefused('How time is entered: "hand" or "session".')
+        saved["entry"] = entry
     saved["client"] = client
     value = json.dumps(saved)
     if row is None:

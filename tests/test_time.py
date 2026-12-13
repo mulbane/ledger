@@ -776,3 +776,48 @@ def test_not_billed_on_an_entered_day_is_kept_out_of_the_way():
     assert timetrack.to_settle(view)["possible"] == 1
     entered = {**view, "possible": [], "not_billed": [{"id": "x"}]}
     assert timetrack.to_settle(entered)["possible"] == 0
+
+
+def test_entering_a_day_by_hand_from_the_board(s, board):
+    """No session and no browser automation: the day's rows are ready to copy, Mark as entered
+    remembers it, and a tip says a session could do it (until the client says one does)."""
+    from ledger import tracker
+
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        tracker.save(
+            db, "Acme Robotics", name="Company timesheet", projects={"billing-api": "Billing"}
+        )
+        timetrack.record(
+            db,
+            dir="billing-api",
+            branch="feature/abc-1",
+            session_id="s",
+            event="UserPromptSubmit",
+            at=t,
+        )
+        timetrack.record(
+            db,
+            dir="billing-api",
+            branch="feature/abc-1",
+            session_id="s",
+            event="Stop",
+            at=t + timedelta(minutes=60),
+        )
+        db.commit()
+    page = board.get(f"/time/{d}?client=Acme+Robotics").text
+    assert "Enter in Company timesheet" in page and "Billing  ABC-1" in page
+    assert 'data-copy="enter-rows"' in page and "Tip: a coding session can enter this" in page
+    r = board.post(f"/time/{d}/entered", data={"client": "Acme Robotics"}, follow_redirects=False)
+    assert r.status_code == 303 and "Marked+as+entered" in r.headers["location"]
+    page = board.get(f"/time/{d}?client=Acme+Robotics").text
+    assert "Enter in Company timesheet" not in page and "In Company timesheet" in page
+    with session() as db:
+        tracker.save(db, "Acme Robotics", entry="session")
+        db.commit()
+        assert tracker.get(db, "Acme Robotics")["entry"] == "session"
+        with pytest.raises(service.WriteRefused):
+            tracker.save(db, "Acme Robotics", entry="fax")

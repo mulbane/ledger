@@ -492,6 +492,7 @@ async def client_tracker(request: Request):
                 round_minutes=int(f.get("round_minutes") or 0),
                 round_mode=f.get("round_mode", ""),
                 round_carry=bool(f.get("round_carry")),
+                entry=f.get("entry") or None,
             )
         note = f"Saved where {client}'s time goes."
     except (service.WriteRefused, LookupError) as e:
@@ -782,10 +783,26 @@ def time_page(request: Request, day: str | None = None, note: str = ""):
         chosen, names = _pick_client(request, db, allow_all=True)
         view = timetrack.day(db, chosen, d)
         pids = [p.id for p in view["projects"]]
+        titles = work.titles(db, pids)
+        # Entering the day by hand: its rows as the tracker should get them, ready to copy.
+        tr = view.get("tracker") or {}
+        entered = view.get("entered")
+        enter = None
+        if (
+            chosen != timetrack.ALL
+            and tr.get("name")
+            and view["rows"]
+            and d <= datetime.now(_tz()).date()
+            and (not entered or entered["changed"])
+        ):
+            enter = timetrack.for_session(view, titles)
+            enter["open"] = {k: n for k, n in timetrack.to_settle(view).items() if n}
+            enter["tracker"]["entry"] = tr.get("entry", "hand")
         return _page(
             request,
             "time.html",
-            titles=work.titles(db, pids),
+            titles=titles,
+            enter=enter,
             name_to_id={p.name: p.id for p in view["projects"]},
             page="time",
             v=view,
@@ -838,6 +855,29 @@ def time_week_page(request: Request, of: str | None = None):
             titles=work.titles(db, [p.id for p in service.projects(db)]),
             name_to_id={p.name: p.id for p in service.projects(db)},
         )
+
+
+@app.post("/time/{day}/entered")
+async def time_entered(request: Request, day: str):
+    """You entered the day into the client's tracker yourself: remember it, with a copy of the
+    rows as they went in."""
+    who = auth.actor(request)
+    f = await _form(request)
+    d = _day(day)
+    client = (f.get("client") or "").strip()
+    try:
+        with session() as db:
+            timetrack.mark_entered(
+                db,
+                service.client_name(db, client),
+                d,
+                source=f"board:{who}"[:50],
+                settled=bool(f.get("as_is")),
+            )
+        note = "Marked as entered."
+    except (service.WriteRefused, LookupError) as e:
+        note = str(e)
+    return RedirectResponse(f"/time/{d}?" + urlencode({"client": client, "note": note}), 303)
 
 
 @app.post("/time/{day}/entries")
