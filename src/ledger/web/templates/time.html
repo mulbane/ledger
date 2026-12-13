@@ -51,7 +51,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
 </section>{% endif %}
 <section class="card">
   <div class="section-title"><h2>Time</h2>
-    <span class="why">{% if settings().toggl and client != ALL %}{% if v.toggl %}{% if v.toggl.changed %}<strong>Changed since it was entered in Toggl</strong> ({{ v.toggl.entered_at|when }}){% else %}In Toggl since {{ v.toggl.entered_at|when }}{% endif %}{% elif v.rows %}Not in Toggl yet{% endif %}{% endif %}</span></div>
+    <span class="why">{% if v.tracker and v.tracker.name %}{% set tn = v.tracker.name %}{% if v.entered %}{% if v.entered.changed %}<strong>Changed since it was entered in {{ tn }}</strong> ({{ v.entered.entered_at|when }}){% else %}In {{ tn }} since {{ v.entered.entered_at|when }}{% endif %}{% elif v.rows %}Not in {{ tn }} yet{% endif %}{% endif %}</span></div>
   {% for r in v.rows %}
   <div class="time-row">
     <span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span>

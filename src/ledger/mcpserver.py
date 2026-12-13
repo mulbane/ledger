@@ -283,9 +283,11 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=READ, structured_output=False)
     def time_day(ctx: Context, client: str, date: str = "") -> str:
-        """A client's time for a day (YYYY-MM-DD, default today), ready to enter into a time
-        tracker: start and end (24-hour, the instance's timezone), minutes, project and ticket per
-        row, and whether the day was already entered. Before entering it, settle `to_settle` with
+        """A client's time for a day (YYYY-MM-DD, default today), ready to enter into the client's
+        time tracker (`tracker`: its name, and where the time goes there): per row, start and end
+        (24-hour, the instance's timezone), minutes, the tracker's project and the description
+        to enter; and whether the day was already entered. Before entering it, settle
+        `to_settle` with
         the user: `possible` time (keep or drop: settle_possible), `without_ticket` rows (give
         them a ticket: correct_time) and proposals (kept or dropped on the Time page). Ask about
         `gaps` (meetings or work outside a session?) and `unassigned_folders` too; they don't
@@ -293,7 +295,10 @@ def build(*, trusted: bool = False) -> MCPServer:
 
         def fn(db):
             d = _date.fromisoformat(date) if date else _today()
-            return timetrack.for_session(timetrack.day(db, service.client_name(db, client), d))
+            name = service.client_name(db, client)
+            view = timetrack.day(db, name, d)
+            ids = [p.id for p in view["projects"]]
+            return timetrack.for_session(view, work.titles(db, ids))
 
         return run(ctx, fn)
 
@@ -311,8 +316,8 @@ def build(*, trusted: bool = False) -> MCPServer:
                     {
                         "date": x["day"].isoformat(),
                         "minutes": round(x["minutes"]),
-                        "entered": bool(x["toggl"]) and not x["toggl"]["changed"],
-                        "changed_since_entered": bool(x["toggl"] and x["toggl"]["changed"]),
+                        "entered": bool(x["entered"]) and not x["entered"]["changed"],
+                        "changed_since_entered": bool(x["entered"] and x["entered"]["changed"]),
                         "proposals_waiting": x["proposals"],
                     }
                     for x in w["days"]
@@ -323,7 +328,8 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=WRITE, structured_output=False)
     def mark_entered(ctx: Context, client: str, date: str, settled: bool = False) -> str:
-        """After entering a day's rows into Toggl (and checking them there): remember it, so the
+        """After entering a day's rows into the client's time tracker (and checking them there):
+        remember it, so the
         day isn't entered twice. A later change to that day shows as changed since entered.
         Refused while the day has anything in `to_settle` (see time_day), unless the user said
         to enter the day as it is: then pass settled=true."""
@@ -405,7 +411,7 @@ def build(*, trusted: bool = False) -> MCPServer:
     @server.tool(annotations=WRITE, structured_output=False)
     def exclude_time(ctx: Context, client: str, start: str, end: str, reason: str) -> str:
         """Mark a stretch (ISO times with a timezone) as not billable, with the reason: it counts
-        as nothing and is never entered into Toggl. Only when the user asks for it."""
+        as nothing and is never entered into the time tracker. Only when the user asks for it."""
 
         def fn(db):
             t = timetrack.exclude(

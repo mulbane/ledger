@@ -202,6 +202,41 @@ def client_unarchive(name: str):
     typer.echo(f"{done} is back.")
 
 
+@client_app.command("tracker")
+def client_tracker(
+    name: str,
+    tracker_name: str = typer.Option(None, "--name", help="The tracker, e.g. Harvest"),
+    where: str = typer.Option(None, help="Where the time goes: its workspace, account or URL"),
+    description: str = typer.Option(None, help='How entries read, e.g. "{ticket} {title}"'),
+    map_: list[str] = typer.Option(None, "--map", help='"ledger project=tracker project"'),
+):
+    """Where a client's time goes: any time tracker. Without options, shows it."""
+    from . import service, tracker
+    from .db import session
+
+    try:
+        with session() as db:
+            client = service.client_name(db, name)
+            if any(x is not None for x in (tracker_name, where, description)) or map_:
+                tracker.save(
+                    db,
+                    client,
+                    name=tracker_name,
+                    where=where,
+                    description=description,
+                    projects=tracker.parse_mapping(",".join(map_)) if map_ else None,
+                )
+            t = tracker.get(db, client)
+    except (service.WriteRefused, LookupError) as e:
+        _fail(str(e))
+    typer.echo(
+        f"{client}: {t['name'] or '(no tracker)'}" + (f" · {t['where']}" if t["where"] else "")
+    )
+    typer.echo(f"  description: {t['description']}")
+    for k, v in t["projects"].items():
+        typer.echo(f"  {k} = {v}")
+
+
 @client_app.command("list")
 def client_list():
     """Clients, and which are archived."""

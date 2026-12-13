@@ -239,7 +239,7 @@ def day(db: Session, client: str | None, d: date) -> dict:
         for t, a, b in pieces
     ]
     exact = sum(r["minutes"] for r in rows)
-    # What's shown, totalled and entered into Toggl is in whole steps (quarter hours).
+    # What's shown, totalled and entered into a time tracker is in whole steps (quarter hours).
     rows = to_quarters(
         rows,
         s.round_minutes,
@@ -288,7 +288,10 @@ def day(db: Session, client: str | None, d: date) -> dict:
         "possible": possible,
         "excluded": excluded,
         "imported": sum(1 for e in events if e.source == "import" and e.project_id in ids),
-        "toggl": toggl_status(db, client, d, rows) if s.toggl and client != ALL else None,
+        "tracker": _tracker(db, client),
+        "entered": toggl_status(db, client, d, rows)
+        if client != ALL and _tracker(db, client)["name"]
+        else None,
         "by_client": _by_client(rows),
         "projects": sorted(mine, key=lambda p: (p.priority, p.name)),
     }
@@ -421,7 +424,7 @@ def propose(
 
 def exclude(db: Session, client: str, start: datetime, end: datetime, reason: str) -> TimeEntry:
     """Time that isn't billable: it wins over computed time like any entry, but counts as nothing
-    and is never entered into Toggl."""
+    and is never entered into a time tracker."""
     if end <= start:
         raise WriteRefused("The end must be after the start.")
     reason = " ".join((reason or "").split())
@@ -475,7 +478,7 @@ def assign(db: Session, folder: str, project: str) -> int:
     return moved
 
 
-# ---- Toggl ----------------------------------------------------------------------------------
+# ---- entered into a time tracker -----------------------------------------------------------
 
 
 def rows_hash(rows: list[dict]) -> str:
@@ -519,7 +522,8 @@ def _day_all(db: Session, d: date) -> dict:
         "possible": [p for v in views for p in v["possible"]],
         "excluded": [x for v in views for x in v["excluded"]],
         "imported": sum(v["imported"] for v in views),
-        "toggl": None,
+        "tracker": None,
+        "entered": None,
         "projects": sorted(
             (p for v in views for p in v["projects"]), key=lambda p: (p.priority, p.name)
         ),
@@ -528,6 +532,12 @@ def _day_all(db: Session, d: date) -> dict:
             key=lambda kv: -kv[1],
         ),
     }
+
+
+def _tracker(db: Session, client: str | None) -> dict:
+    from . import tracker
+
+    return tracker.get(db, client) if client and client != ALL else {"name": ""}
 
 
 def toggl_status(db: Session, client: str | None, d: date, rows: list[dict]) -> dict | None:
@@ -544,13 +554,17 @@ def toggl_status(db: Session, client: str | None, d: date, rows: list[dict]) -> 
 def mark_entered(
     db: Session, client: str, d: date, *, source: str, settled: bool = False
 ) -> TogglDay:
-    """A session entered this day into Toggl: remembered with the day's time as entered. A day
+    """A session entered this day into the client's time tracker: remembered with the day's
+    time as entered. A day
     with anything left to settle (possible time, time without a ticket, unmatched folders,
     proposals) is refused unless the user said to enter it as it is (`settled`)."""
-    if not settings().toggl:
-        raise WriteRefused("The Toggl flow is switched off on this instance.")
     if client == ALL:
         raise WriteRefused("Enter one client's day at a time: name the client.")
+    if not _tracker(db, client)["name"]:
+        raise WriteRefused(
+            f"No time tracker is set for {client}: set one on the Projects page or with "
+            "`ledger client tracker`."
+        )
     view = day(db, client, d)
     if not view["rows"]:
         raise WriteRefused("There's no time on that day to have entered.")
@@ -569,18 +583,24 @@ def mark_entered(
         db.add(t)
     t.minutes, t.rows_hash = view["minutes"], rows_hash(view["rows"])
     t.entered_by, t.entered_at = source, datetime.now(UTC)
-    log(db, source, "toggl", None, f"{client} {d}")
+    log(db, source, "entered", None, f"{client} {d}")
     return t
 
 
-def for_session(view: dict) -> dict:
-    """A day as a session needs it to enter into a time tracker: one row per entry, local times."""
+def for_session(view: dict, titles: dict | None = None) -> dict:
+    """A day as a session needs it to enter into the client's time tracker: where it goes, and
+    one row per entry with local times, the tracker's project and the description to use."""
+    from . import tracker as _tr
+
     tz = _tz()
+    titles = titles or {}
+    tr = view.get("tracker") or {"name": "", "where": "", "projects": {}, "description": ""}
     return {
         "client": view["client"],
         "date": view["day"].isoformat(),
         "total": f"{int(view['minutes'] // 60)}h {int(view['minutes'] % 60):02d}m",
-        "already_entered": view["toggl"],
+        "tracker": {"name": tr["name"], "where": tr.get("where", "")},
+        "already_entered": view["entered"],
         "rows": [
             {
                 "start": r["start"].astimezone(tz).strftime("%H:%M"),
@@ -589,6 +609,15 @@ def for_session(view: dict) -> dict:
                 "project": r["project"],
                 "ticket": r["tracker_id"],
                 "note": r["note"],
+                # Where it goes and what it says, in the client's tracker.
+                "tracker_project": (tr.get("projects") or {}).get(r["project"], r["project"]),
+                "description": _tr.describe(
+                    tr if tr.get("description") else {"description": _tr.DEFAULT_DESCRIPTION},
+                    ticket=r["tracker_id"],
+                    title=titles.get((r["project_id"], r["tracker_id"])),
+                    note=r["note"],
+                    project=r["project"],
+                ),
                 # Hand-entered rows can be removed with remove_time(id); computed ones can't.
                 "id": r.get("id"),
             }
@@ -691,7 +720,7 @@ def last_activity(db: Session, project_id: int):
 
 
 def week(db: Session, client: str | None, any_day: date) -> dict:
-    """Monday to Sunday: each day's total, whether it's in Toggl, and totals per ticket."""
+    """Monday to Sunday: each day's total, whether it's been entered, and totals per ticket."""
     monday = any_day - timedelta(days=any_day.weekday())
     days, totals = [], {}
     by_client: dict[str, float] = {}
@@ -702,7 +731,7 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
             {
                 "day": v["day"],
                 "minutes": v["minutes"],
-                "toggl": v["toggl"],
+                "entered": v["entered"],
                 "proposals": len(v["proposals"]),
             }
         )
@@ -716,6 +745,7 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
                     untracked[p].append(n)
     return {
         "monday": monday,
+        "tracker": _tracker(db, client) if client != ALL else None,
         "days": days,
         "minutes": sum(d["minutes"] for d in days),
         "totals": sorted(totals.items(), key=lambda kv: -kv[1]),
