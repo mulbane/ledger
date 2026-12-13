@@ -1,0 +1,29 @@
+# Changelog
+
+What changed in each release, newest first. Each PR adds a line under Unreleased.
+
+## Unreleased
+
+- Time spent on each project over its whole life, month by month, as a page, `ledger spent` and a
+  CSV; work from before tracking began can be estimated from commit history (`ledger estimate
+  git`), kept apart and always marked as an estimate. Optional `history_url` links each project
+  to its history elsewhere.
+- Clients that don't work in tickets: tickets from branch names can be switched off per client
+  (`ledger client tickets NAME --off`); the week shows time by project; Today names the project
+  where there's no ticket; no standup for a client without tickets.
+- Any time tracker, set per client: its name, where the time goes, project names and how entries
+  read (`ledger client tracker`).
+- Archive a client you've stopped working for: off the chips, Today and Time, read-only, its
+  history kept and exportable.
+- All clients together on Today, Time and the week, each computed on its own, with a subtotal per
+  client. Pages open on the client you last picked.
+- Standups: only real state changes count as moves, and the built-in draft is one short line per
+  ticket. `LEDGER_NO_ACTIVITY=1` keeps an automated session out of your time.
+- Time: what a long-running session does after a notification isn't counted as your turn, and one
+  reply counts at most `max_reply_minutes` (90).
+- Phone width: times stay in a right-hand column; Settings shows each section in full.
+- The GitHub Actions and the image's base are on their current versions.
+
+## 0.1.0
+
+- First release.

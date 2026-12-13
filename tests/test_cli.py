@@ -200,3 +200,22 @@ def test_export_from_the_command_line(tmp_path):
         and json.loads(out.read_text())["tables"]["projects"][0]["name"] == "billing-api"
     )
     assert run("export", "nonsense").exit_code == 1
+
+
+def test_every_command_is_documented():
+    """docs/cli.md names every command, so the docs keep up with what's added."""
+    import typer.main
+
+    text = (ROOT / "docs" / "cli.md").read_text()
+
+    def leaves(cmd, path):
+        subs = getattr(cmd, "commands", None)
+        if not subs:
+            yield path
+            return
+        for name, sub in subs.items():
+            if not getattr(sub, "hidden", False):
+                yield from leaves(sub, f"{path} {name}")
+
+    missing = [p for p in leaves(typer.main.get_command(app), "ledger") if p not in text]
+    assert not missing, f"not in docs/cli.md: {missing}"

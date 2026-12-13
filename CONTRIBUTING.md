@@ -25,5 +25,8 @@ database). CI runs it.
   (`render_as_batch` is on, so it must also work on SQLite). `tests/test_cli.py` checks that the
   migrations match the models.
 - Every new setting goes in `config.py`, `ledger.example.toml` and the table in `docs/configuration.md`.
+- Docs change in the same PR as the code: the README's "What it does" for anything a user would
+  notice, the docs page it belongs on, and `docs/cli.md` for every command (tests check settings
+  and commands). Add a line under "Unreleased" in `CHANGELOG.md`.
 - Use made-up names in examples, tests and docs (`Acme Robotics`, `billing-api`, `ACME-42`).
 - By contributing you agree your contribution is licensed under the Apache License 2.0.

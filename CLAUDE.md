@@ -31,6 +31,11 @@ People run Ledger on real client work, so nothing real may ever reach this repo.
   (the leak-check test needs git, so install it as shown).
 - **Before pushing:** lint (ruff, pinned in `pyproject.toml`) and the full test suite pass. Report full
   counts: passed, failed, skipped.
+- **Docs in the same PR:** anything a user would notice updates the README's "What it does" and its
+  docs page; a new command goes in `docs/cli.md` and a new setting in `ledger.example.toml` and
+  `docs/configuration.md` (tests check both); every PR adds a line under "Unreleased" in
+  `CHANGELOG.md`. At a release, the Unreleased lines become the version's notes, and the
+  screenshots are retaken from `ledger seed-demo` (extend the demo data to show what's new).
 - **Changing what the tool does:** settings and defaults are deliberate decisions. To change what Ledger
   does, add a setting with the current behaviour as the default, document it in `ledger.example.toml`
   and the README's table, and test it.
