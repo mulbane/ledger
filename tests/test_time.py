@@ -531,3 +531,75 @@ def test_an_automated_session_can_switch_the_activity_hook_off(tmp_path):
                 env={"PATH": "/usr/bin:/bin", "LEDGER_NO_ACTIVITY": "1"},
             )
             assert r.returncode == 0 and r.stdout.strip() == want, (name, event, r.stdout)
+
+
+def test_replies_to_automation_are_not_the_persons_turn(tmp_path):
+    """A long-running session gets notifications (a background task finished, another session
+    wrote): what it does then isn't a reply to the person's last prompt, so it doesn't stretch
+    that turn across the night."""
+    import json
+    import subprocess
+    import sys
+
+    from ledger.sources import claude_code
+
+    def msg(at, kind, text="", **extra):
+        d = {"timestamp": at, "cwd": "/w/billing-api", "gitBranch": "main", "sessionId": "s1"}
+        if kind == "assistant":
+            d |= {"type": "assistant", "message": {"content": [{"type": "text", "text": "ok"}]}}
+        else:
+            d |= {"type": "user", "message": {"content": text}, **extra}
+        return json.dumps(d)
+
+    lines = [
+        msg("2026-11-30T06:45:00Z", "user", "fix the flaky test", origin={"kind": "human"}),
+        msg("2026-11-30T06:50:00Z", "assistant"),
+        msg(
+            "2026-11-30T10:00:00Z",
+            "user",
+            "<task-notification>done</task-notification>",
+            origin={"kind": "task-notification"},
+        ),
+        msg("2026-11-30T10:01:00Z", "assistant"),
+        msg("2026-11-30T14:00:00Z", "user", "<task-notification>ci passed</task-notification>"),
+        msg("2026-11-30T14:02:00Z", "assistant"),
+        msg("2026-11-30T21:00:00Z", "user", "ship it", origin={"kind": "human"}),
+        msg("2026-11-30T21:05:00Z", "assistant"),
+    ]
+    transcript = tmp_path / "s1.jsonl"
+    transcript.write_text("\n".join(lines) + "\n")
+    script = tmp_path / "imp.py"
+    script.write_text(claude_code.import_script())
+    probe = (
+        "import importlib.util, json, sys\n"
+        f"spec = importlib.util.spec_from_file_location('imp', {str(script)!r})\n"
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+        f"print(json.dumps([(e['event'], e['at']) for e in m.events({str(transcript)!r}, '')]))\n"
+    )
+    out = json.loads(
+        subprocess.run(
+            [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+        ).stdout
+    )
+    assert out == [
+        ["prompt", "2026-11-30T06:45:00Z"],
+        ["stop", "2026-11-30T06:50:00Z"],
+        ["prompt", "2026-11-30T21:00:00Z"],
+        ["stop", "2026-11-30T21:05:00Z"],
+    ]
+
+
+def test_one_reply_counts_at_most_its_limit():
+    """A turn left waiting overnight (say, on a permission prompt) isn't a day's work."""
+    from datetime import UTC, datetime, timedelta
+
+    from ledger import rules
+
+    t = datetime(2026, 11, 30, 1, 0, tzinfo=UTC)
+    key = (1, None)
+    blocks = rules.time_blocks(
+        [(t, "prompt", key), (t + timedelta(hours=14), "stop", key)],
+        t - timedelta(hours=1),
+        t + timedelta(days=1),
+    )
+    assert [(b.start, b.end) for b in blocks] == [(t, t + rules.MAX_REPLY)]

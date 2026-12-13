@@ -86,6 +86,7 @@ import argparse, glob, json, os, sys, urllib.request
 
 URL = "__URL__/api/activity/batch"
 SKIP = ("<task-notification", "<local-command-stdout", "<cross-session-message", "<system-reminder")
+AUTOMATED = ("<task-notification", "<cross-session-message")
 '''
     + _TOKEN
     + r"""
@@ -99,6 +100,21 @@ def folder(cwd):
     return os.path.basename((cwd or "").rstrip("/"))
 
 
+# A message the session got from automation (a finished background task, a scheduled check-in,
+# another session), not from the person. The reply to it isn't the person's turn.
+def automated(d):
+    if d.get("type") != "user" or d.get("toolUseResult") is not None or d.get("isSidechain"):
+        return False
+    origin = d.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else origin
+    if kind and kind != "human":
+        return True  # Claude Code says where it came from: a task, another session, a schedule
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
+    return isinstance(c, str) and c.lstrip().startswith(AUTOMATED)
+
+
 def is_prompt(d):
     if (d.get("type") != "user" or d.get("isMeta") or d.get("isSidechain")
             or d.get("toolUseResult") is not None):
@@ -108,6 +124,8 @@ def is_prompt(d):
         return not c.lstrip().startswith(SKIP)
     if isinstance(c, list):
         kinds = {p.get("type") for p in c if isinstance(p, dict)}
+        if automated(d):
+            return False
         return bool(kinds & {"text", "image"}) and "tool_result" not in kinds
     return False
 
@@ -129,6 +147,12 @@ def events(path, since):
                    "session_id": d.get("sessionId") or os.path.basename(path)[:-6]}
             out.append({**ctx, "event": "prompt", "at": ts})
             last_reply = None
+        elif automated(d):
+            # Whatever the session does next answers automation, not the person: their turn
+            # ended with the last reply before this.
+            if last_reply and ctx:
+                out.append({**ctx, "event": "stop", "at": last_reply})
+            last_reply, ctx = None, None
         elif d.get("type") == "assistant" and not d.get("isSidechain") and ctx:
             last_reply = ts
     if last_reply and ctx:

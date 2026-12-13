@@ -46,6 +46,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `sensitive_patterns` | *(none)* | Extra `label = regex` patterns refused in any stored text |
 | `backfill_days` | `60` | How far back handoffs and imported activity may go |
 | `idle_minutes` | `20` | A gap longer than this after a reply ends a block of time |
+| `max_reply_minutes` | `90` | The longest one reply counts, from its prompt (a turn left waiting overnight isn't work) |
 | `round_minutes` | `15` | Billable time is in steps of this many minutes |
 | `drop_under_half` | `true` | Under half a step is dropped (`false`: billed as one step) |
 | `join_gap_minutes` | `15` | Stretches of the same ticket closer than this are joined |

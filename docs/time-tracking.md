@@ -35,7 +35,9 @@ fill themselves in. To import past sessions once: `python3 ~/.claude/hooks/ledge
 `~/.ledger-token`. Folders that match no project show on the Time page, where you assign them.
 
 How time is counted: each minute belongs to the latest prompt's ticket; a reply extends the block
-however long it ran; a gap over `idle_minutes` ends it. Anything you enter or correct on the Time
+for as long as it ran, up to `max_reply_minutes` (90) from its prompt; a gap over `idle_minutes`
+ends it. What a long-running session does after a notification (a background task finishing,
+another session writing) isn't counted as a reply to you. Anything you enter or correct on the Time
 page (or a session does with `correct_time`) wins where it overlaps, and not-billable stretches
 (`exclude_time`) count as nothing. Totals are rounded to `round_minutes`.
 

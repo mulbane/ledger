@@ -69,16 +69,28 @@ class Block:
         return (self.end - self.start).total_seconds() / 60
 
 
-def time_blocks(events, day_start: datetime, day_end: datetime, idle: timedelta = IDLE):
+MAX_REPLY = timedelta(minutes=90)
+
+
+def time_blocks(
+    events,
+    day_start: datetime,
+    day_end: datetime,
+    idle: timedelta = IDLE,
+    max_reply: timedelta = MAX_REPLY,
+):
     """Activity into time, by fixed rules. Each minute belongs to the latest prompt's
     (project, ticket); a reply extends the block but never changes it, however long the session
-    worked on it; a gap longer than `idle` after a reply ends the block at that reply. Blocks are
+    worked on it, up to `max_reply` after the prompt (a turn left waiting overnight, say on a
+    permission prompt, isn't a day's work); a gap longer than `idle` after a reply ends the
+    block at that reply. Blocks are
     clipped to [day_start, day_end). `events`: (at, kind, key) in any order, kind "prompt" or
     "stop"."""
     out: list[Block] = []
     cur: Block | None = None
     key = None
     waiting = False  # a prompt is out and its reply hasn't finished: that's work, not idle
+    asked = None  # when that prompt was sent
     for at, kind, k in sorted(events, key=lambda e: e[0]):
         if kind == "prompt":
             if cur and (at - cur.end > idle or k != cur.key):
@@ -91,9 +103,13 @@ def time_blocks(events, day_start: datetime, day_end: datetime, idle: timedelta 
                 cur = Block(key, at, at)
             else:
                 cur.end = at
-            waiting = True
+            waiting, asked = True, at
         else:  # a reply finishing: extends the block it belongs to, however long it took
-            if cur and (waiting or at - cur.end <= idle):
+            if cur and waiting and at - asked > max_reply:
+                cur.end = max(cur.end, asked + max_reply)
+                out.append(cur)
+                cur = None
+            elif cur and (waiting or at - cur.end <= idle):
                 cur.end = at
             elif cur:
                 out.append(cur)

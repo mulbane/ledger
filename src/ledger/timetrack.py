@@ -185,6 +185,7 @@ def day(db: Session, client: str | None, d: date) -> dict:
         start,
         end,
         idle=timedelta(minutes=s.idle_minutes),
+        max_reply=timedelta(minutes=s.max_reply_minutes),
     )
     all_entries = list(
         db.scalars(

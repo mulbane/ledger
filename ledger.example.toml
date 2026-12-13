@@ -54,6 +54,7 @@
 
 # ---- time ---------------------------------------------------------------------------------
 # idle_minutes = 20                      # a gap longer than this after a reply ends a block
+# max_reply_minutes = 90                 # the longest one reply counts, from its prompt
 # round_minutes = 15                     # billable time is in steps of this many minutes
 # drop_under_half = true                 # under half a step is dropped (false: billed as a step)
 # join_gap_minutes = 15                  # stretches of the same ticket closer than this join

@@ -78,6 +78,8 @@ class Settings(BaseSettings):
 
     # ---- time ---------------------------------------------------------------------------
     idle_minutes: int = 20
+    # The longest one reply counts, from its prompt.
+    max_reply_minutes: int = 90
     round_minutes: int = 15
     drop_under_half: bool = True
     join_gap_minutes: int = 15
