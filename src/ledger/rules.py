@@ -410,6 +410,55 @@ def round_day(
 _BREAK = re.compile(r"\s(?:(?:and|through|across|at|for the|so that)\b|\()")
 
 
+# Words a shortened phrase mustn't end on: "List what's on staging but not in" says nothing.
+_DANGLING = {
+    "a",
+    "an",
+    "and",
+    "at",
+    "but",
+    "by",
+    "for",
+    "from",
+    "in",
+    "into",
+    "not",
+    "of",
+    "on",
+    "or",
+    "so",
+    "than",
+    "that",
+    "the",
+    "then",
+    "to",
+    "via",
+    "with",
+    "without",
+}
+
+
+def first_clause(text: str, limit: int = 110) -> str:
+    """The first clause of a sentence, as a standup line says it: up to the first "; ", ". ",
+    ": " or " — ", and if that's still long, up to the last ", " or " and " within `limit`.
+    Never cut mid-phrase: a long clause with no break stays whole."""
+    text = " ".join(text.split())
+    for sep in ("; ", ". ", ": ", " — "):
+        cut = text.find(sep)
+        if cut >= 12:
+            text = text[:cut]
+            break
+    if len(text) > limit:
+        # The last break that starts within the limit.
+        cut = max(text.rfind(", ", 0, limit + 2), text.rfind(" and ", 0, limit + 5))
+        if cut >= 12:
+            text = text[:cut]
+    words = text.rstrip(" ,;:.").split()
+    while len(words) > 3 and words[-1].lower() in _DANGLING:
+        words.pop()
+    return " ".join(words) + "."
+
+
 def short_title(title: str | None, words: int = 7) -> str | None:
     """A title as it's said aloud: cut at a natural break ("... and check them", "... at x.y.z",
     "(...)") after the first few words, and at most `words` words."""
@@ -418,7 +467,12 @@ def short_title(title: str | None, words: int = 7) -> str | None:
     m = _BREAK.search(title)
     if m and len(title[: m.start()].split()) >= 3:
         title = title[: m.start()]
-    return " ".join(title.split()[:words]).rstrip(",;:")
+    kept = title.split()
+    cut = len(kept) > words
+    kept = kept[:words]
+    while cut and len(kept) > 3 and kept[-1].lower() in _DANGLING:
+        kept.pop()  # never end on "... but not in"
+    return " ".join(kept).rstrip(",;:")
 
 
 def about(minutes: float) -> str:

@@ -50,6 +50,32 @@ def git(*a):
                               timeout=1).stdout.strip()
     except Exception:
         return ""
+# Messages from automation (a finished background task, another session) aren't the person's
+# activity, nor are replies to them. Read here, on this machine; nothing of them is sent.
+AUTOMATED = ("<task-notification", "<cross-session-message", "Another Claude session sent a message")
+def automated():
+    if d.get("hook_event_name") == "UserPromptSubmit":
+        return (d.get("prompt") or "").lstrip().startswith(AUTOMATED)
+    try:
+        with open(d.get("transcript_path") or "", "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 262144))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") != "user" or e.get("toolUseResult") is not None or e.get("isSidechain"):
+            continue
+        o = e.get("origin")
+        kind = o.get("kind") if isinstance(o, dict) else o
+        return bool(kind) and kind != "human"
+    return False
+if automated():
+    raise SystemExit
 top = git("rev-parse", "--show-toplevel") or cwd
 body = json.dumps({"dir": os.path.basename(top.rstrip("/")),
                    "branch": git("branch", "--show-current"),

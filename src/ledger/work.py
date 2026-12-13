@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import Decision, Handoff, Project, Question, StandupNote, Ticket
-from .rules import about, short_title
+from .rules import about, first_clause, short_title
 from .service import (
     WriteRefused,
     check_cap,
@@ -698,16 +698,7 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     def sentence(text: str) -> str:
         """The first clause of a session's sentence, short enough to say: the draft is a
         fallback for days no session wrote the standup."""
-        text = text.strip()
-        for sep in ("; ", ". ", ": ", " — "):
-            cut = text.find(sep)
-            if cut > 20:
-                text = text[:cut]
-                break
-        if len(text) > 110:
-            text = text[:110].rsplit(" ", 1)[0]
-        text = text.rstrip(" ,;:.")
-        return text + "."
+        return first_clause(text)
 
     blocked_keys = {(t["project"], t["tracker_id"]) for t in tix if t["state"] == "blocked"}
 

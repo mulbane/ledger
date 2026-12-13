@@ -55,3 +55,24 @@ def test_tracker_ids():
         assert TRACKER_ID.match(ok)
     for bad in ("abc-123", "ABC123", "ABC-", "TOOLONGTEAM1-1", "#12"):
         assert not TRACKER_ID.match(bad)
+
+
+def test_shortened_titles_and_lines_never_stop_mid_phrase():
+    from ledger.rules import first_clause, short_title
+
+    assert short_title("List what's on staging but not in the repo") == "List what's on staging"
+    assert short_title("Fix rounding on invoice totals") == "Fix rounding on invoice totals"
+    nxt = (
+        "Get PR #12 reviewed; then turn on the webhook retries for every merchant and check "
+        "one retry reaches the invoice service"
+    )
+    assert first_clause(nxt) == "Get PR #12 reviewed."
+    long = (
+        "Turn on the webhook retries for every merchant in both regions, check one retry "
+        "reaches the invoice service and post the result to the team channel for review"
+    )
+    assert first_clause(long) == (
+        "Turn on the webhook retries for every merchant in both regions, check one retry "
+        "reaches the invoice service."
+    )
+    assert first_clause("Keep going on the offline cache") == "Keep going on the offline cache."

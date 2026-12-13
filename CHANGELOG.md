@@ -4,6 +4,13 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.2
+
+- The activity hook no longer counts a message from another session or a finished background
+  task, or the reply to it, as you working (the history importer already didn't).
+- The standup draft never stops mid-phrase: a shortened title doesn't end on "but not in", and a
+  next step is its first clause ("Get PR #12 reviewed.").
+
 ## 0.2.1
 
 - A prompt sent the instant a reply finished could lose both turns' time, depending on the order

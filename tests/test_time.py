@@ -821,3 +821,75 @@ def test_entering_a_day_by_hand_from_the_board(s, board):
         assert tracker.get(db, "Acme Robotics")["entry"] == "session"
         with pytest.raises(service.WriteRefused):
             tracker.save(db, "Acme Robotics", entry="fax")
+
+
+def test_the_hook_ignores_messages_from_automation(s, tmp_path, monkeypatch):
+    """A message from another session (or a finished background task) arriving in a session
+    isn't the person working, and neither is the reply to it: the live hook sends neither."""
+    import json
+    import os
+    import subprocess
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from ledger.sources import claude_code
+
+    got = []
+
+    class Catch(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Catch)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(s, "board_url", f"http://127.0.0.1:{server.server_port}")
+    hook = tmp_path / "hook.sh"
+    hook.write_text(claude_code.hook_script())
+    hook.chmod(0o755)
+    (tmp_path / "token").write_text("t")
+    transcript = tmp_path / "s.jsonl"
+    env = {
+        "PATH": os.environ["PATH"],
+        "LEDGER_TOKEN_FILE": str(tmp_path / "token"),
+        "HOME": str(tmp_path),
+    }
+
+    def fire(event, prompt="", last_user=None):
+        if last_user is not None:
+            with transcript.open("a") as f:
+                f.write(json.dumps(last_user) + "\n")
+        body = {
+            "hook_event_name": event,
+            "cwd": str(tmp_path),
+            "session_id": "s1",
+            "transcript_path": str(transcript),
+            "prompt": prompt,
+        }
+        subprocess.run([str(hook)], input=json.dumps(body), text=True, env=env, timeout=10)
+        time.sleep(1.5)  # the hook works in the background; let it read before the next event
+
+    you = {"type": "user", "origin": {"kind": "human"}, "message": {"content": "fix it"}}
+    peer = {
+        "type": "user",
+        "isMeta": True,
+        "origin": {"kind": "peer"},
+        "message": {"content": "Another Claude session sent a message: hi"},
+    }
+    fire("UserPromptSubmit", "fix it", you)
+    fire("Stop")
+    fire("UserPromptSubmit", "Another Claude session sent a message: hi", peer)
+    fire("Stop")
+    fire("UserPromptSubmit", "<task-notification>done</task-notification>")
+    deadline = time.time() + 8
+    while len(got) < 2 and time.time() < deadline:
+        time.sleep(0.1)
+    time.sleep(1)
+    server.shutdown()
+    assert [g["event"] for g in got] == ["UserPromptSubmit", "Stop"], got
