@@ -562,3 +562,36 @@ def test_archiving_a_client(board):
     with session() as db:
         assert {p.name for p in service.projects(db)} == {"billing-api", "data-pipeline"}
     assert CliRunner().invoke(cli, ["client", "archive", "Nobody"]).exit_code == 1
+
+
+def test_settings_open_where_they_are_used(board):
+    """Each client's settings are dialogs on the pages that use them, and saving one comes back
+    to the page it was opened on."""
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+    for path in (
+        "/?client=Acme+Robotics",
+        "/time?client=Acme+Robotics",
+        "/time-week?client=Acme+Robotics",
+        "/projects?client=Acme+Robotics",
+    ):
+        page = board.get(path).text
+        assert 'data-dialog="dlg-client"' in page and 'id="dlg-tracker"' in page, path
+    time_page = board.get("/time?client=Acme+Robotics").text
+    assert 'data-dialog="dlg-tracker"' in time_page
+    assert "Time tracker for Acme Robotics" not in board.get("/projects").text.split("<dialog")[0]
+    r = board.post(
+        "/clients/tracker",
+        data={"client": "Acme Robotics", "name": "Harvest", "next": "/time?client=Acme+Robotics"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and r.headers["location"].startswith(
+        "/time?client=Acme+Robotics&note="
+    )
+    r = board.post(
+        "/clients/tracker",
+        data={"client": "Acme Robotics", "name": "Harvest", "next": "https://elsewhere.example"},
+        follow_redirects=False,
+    )
+    assert r.headers["location"].startswith("/projects?"), "only paths on this site"
+    assert 'id="dlg-project"' in board.get("/projects/billing-api").text

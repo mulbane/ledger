@@ -4,6 +4,10 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- Settings where they're used: each client's settings open in dialogs from the page that uses
+  them (⚙ settings by the client's name; ⚙ time tracker on Time and the week; ⚙ on the Standup
+  card; ⚙ by a project's name), and come back to that page when saved. The Projects page is
+  projects again; Settings keeps what's instance-wide. Pages don't reload under an open dialog.
 - Entering time by hand: each day's Time page has its rows ready to copy in the tracker's terms and
   a Mark as entered button, so no session or browser automation is needed. Each client's tracker
   settings say how its time gets in (by hand, or a session enters it); by hand, the page suggests

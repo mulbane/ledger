@@ -7,6 +7,7 @@ take an API token.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, unquote, urlencode
@@ -106,6 +107,7 @@ def _page(request: Request, template: str, **ctx):
     else:
         ctx["refresh"] = False
     ctx.setdefault("needs_you", _needs_you())
+    ctx.setdefault("setup", _client_setup(ctx.get("client")))
     resp = templates.TemplateResponse(request, template, ctx)
     # #14: remember the client picked in this browser, so pages open on it next time.
     picked = request.query_params.get("client")
@@ -157,6 +159,39 @@ async def _form(request: Request) -> dict:
 
     raw = parse_qs((await request.body()).decode(), keep_blank_values=True)
     return {k: v[0] for k, v in raw.items()}
+
+
+def _back_to_page(f: dict, default: str, note: str) -> RedirectResponse:
+    """After a dialog's form: back to the page it was opened on (a path on this site), with the
+    note, else to `default`."""
+    target = f.get("next") or ""
+    if not target.startswith("/") or target.startswith("//"):
+        target = default
+    target = re.sub(r"([?&])note=[^&#]*&?", r"\1", target).rstrip("?&")
+    sep = "&" if "?" in target else "?"
+    return RedirectResponse(f"{target}{sep}{urlencode({'note': note})}", 303)
+
+
+def _client_setup(client: str | None) -> dict | None:
+    """What a client's dialogs show (#settings in place): its tracker, where it sits, its
+    standups, tickets. None for All or no client."""
+    if not client or client in (timetrack.ALL, timetrack.NO_CLIENT):
+        return None
+    with session() as db:
+        if not timetrack.mine(db, client):
+            return None
+        return {
+            "client": client,
+            "tracker": tracker.get(db, client),
+            "branch_tickets": service.branch_tickets(db, client),
+            "parent": service.parent_of(db, client),
+            "subs": service.sub_clients(db, client),
+            "standup_days": sorted(service.standup_weekdays(db, client)),
+            "schedule": service.standup_schedule(db, client),
+            "weekdays": service.WEEKDAYS,
+            "projects": [p.name for p in timetrack.mine(db, client) if (p.client or "") == client],
+            "others": [c for c in _client_names(db) if c not in (client, timetrack.NO_CLIENT)],
+        }
 
 
 def _client_names(db) -> list[str]:
@@ -497,9 +532,7 @@ async def client_tracker(request: Request):
         note = f"Saved where {client}'s time goes."
     except (service.WriteRefused, LookupError) as e:
         note = str(e)
-    return RedirectResponse(
-        "/projects?" + urlencode({"client": client, "note": note}) + "#tracker", 303
-    )
+    return _back_to_page(f, "/projects?" + urlencode({"client": client}), note)
 
 
 @app.post("/clients/setup")
@@ -527,7 +560,7 @@ async def client_setup(request: Request):
         note = "Saved."
     except service.WriteRefused as e:
         note = str(e)
-    return RedirectResponse("/projects?" + urlencode({"client": name, "note": note}), 303)
+    return _back_to_page(f, "/projects?" + urlencode({"client": name}), note)
 
 
 @app.post("/clients/branch-tickets")
@@ -550,7 +583,7 @@ async def client_branch_tickets(request: Request):
         target = name
     except service.WriteRefused as e:
         note, target = str(e), f.get("client") or ""
-    return RedirectResponse("/projects?" + urlencode({"client": target, "note": note}), 303)
+    return _back_to_page(f, "/projects?" + urlencode({"client": target}), note)
 
 
 @app.post("/clients/archive")

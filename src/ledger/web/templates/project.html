@@ -3,7 +3,7 @@
 {% block header %}
 <div class="head">
   <div class="clients"><a class="client on" href="/projects?client={{ client|urlencode }}">{{ client }}</a></div>
-  <h1>{{ p.name }}</h1>
+  <h1>{{ p.name }} <button type="button" class="gear" data-dialog="dlg-project" title="Project settings" aria-label="Project settings">⚙</button></h1>
   <p class="sub">P{{ p.priority }}{% if p.status != "active" %} · {{ p.status }}{% endif %}{% if p.next_step %} · next: {{ p.next_step }}{% endif %}</p>
 </div>
 {% endblock %}
@@ -43,15 +43,15 @@
   <p class="why"><a href="/export/time.csv?project={{ p.name|urlencode }}&amp;start={{ spent.first.isoformat() }}">Download as CSV</a> (every stretch{% if spent.estimated %}, estimates marked{% endif %})</p>
   {% else %}<p class="why">No time yet. Sessions in this project's folders are counted automatically.</p>{% endif %}
 </section>
-<section class="card">
-  <details><summary><strong>Settings</strong> <span class="why">client, folders, priority, status, next step</span></summary>
-  <form method="post" action="/projects/{{ p.name|urlencode }}/settings" class="stack" style="margin-top:12px">
+<dialog id="dlg-project" aria-labelledby="dlg-project-h">
+  <div class="dlg-head"><h2 id="dlg-project-h">{{ p.name }}</h2><form method="dialog"><button class="small" aria-label="Close">Close</button></form></div>
+  <form method="post" action="/projects/{{ p.name|urlencode }}/settings" class="stack">
     <label for="m-client">Client</label><input id="m-client" name="client" value="{{ p.client or '' }}">
     <label for="m-dirs">Folders</label><input id="m-dirs" name="dirs" value="{{ (p.dirs or [])|join(', ') }}" placeholder="repo folder names, comma-separated">
     <label for="m-prio">Priority</label><input id="m-prio" name="priority" type="number" min="1" max="5" value="{{ p.priority }}">
     <label for="m-status">Status</label><select id="m-status" name="status">{% for s in ("active", "parked") %}<option {{ "selected" if p.status == s }}>{{ s }}</option>{% endfor %}</select>
     <label for="m-next">Next step</label><input id="m-next" name="next_step" maxlength="{{ settings().next_step_max }}" value="{{ p.next_step or '' }}">
     <button type="submit">Save</button>
-  </form></details>
-</section>
+  </form>
+</dialog>
 {% endblock %}

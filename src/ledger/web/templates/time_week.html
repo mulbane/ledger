@@ -4,7 +4,7 @@
 {% block header %}
 <div class="head">{% include "_client_switch.html" %}
   <h1>Week of {{ w.monday.strftime("%B %-d") }}</h1>
-  <p class="sub"><a href="/time/{{ day }}?client={{ client|urlencode }}">← Day view</a> · <strong>{{ hm(w.minutes) }} this week</strong> · <a href="/time-week?of={{ prev }}&client={{ client|urlencode }}">earlier week</a> · <a href="/time-week?of={{ next }}&client={{ client|urlencode }}">later week</a> · <a href="/export/time.csv?start={{ w.monday }}&end={{ w.days[-1].day }}&client={{ client|urlencode }}">Download CSV</a></p>
+  <p class="sub"><a href="/time/{{ day }}?client={{ client|urlencode }}">← Day view</a> · <strong>{{ hm(w.minutes) }} this week</strong> · <a href="/time-week?of={{ prev }}&client={{ client|urlencode }}">earlier week</a> · <a href="/time-week?of={{ next }}&client={{ client|urlencode }}">later week</a> · <a href="/export/time.csv?start={{ w.monday }}&end={{ w.days[-1].day }}&client={{ client|urlencode }}">Download CSV</a>{% if setup %} · <a href="#" data-dialog="dlg-tracker">⚙ {{ setup.tracker.name or "time tracker" }}</a>{% endif %}</p>
 </div>
 {% endblock %}
 {% block body %}

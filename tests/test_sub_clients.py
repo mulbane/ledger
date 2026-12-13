@@ -77,7 +77,8 @@ def test_standup_days_per_client(s, board):
     assert r.status_code == 303
     with session() as db:
         assert not work.is_standup_day(tuesday, db, "Acme Robotics"), "no days ticked: none"
-    assert "place and standups" in board.get("/projects?client=Globex+Labs").text
+    page = board.get("/projects?client=Globex+Labs").text
+    assert 'data-dialog="dlg-client"' in page and 'id="dlg-standup"' in page
 
 
 def test_every_other_week_and_the_span_it_covers(s, board):

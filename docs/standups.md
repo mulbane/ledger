@@ -20,7 +20,7 @@ starts from the last one's Today.
 ## Standup cadence per client
 
 A client can have its own standup cadence: every weekday, a weekly meeting on Mondays, every
-other Thursday, or none at all. Set it on its Projects page ("place and standups") or with:
+other Thursday, or none at all. Set it from the ⚙ on Today's Standup card or with:
 
 ```sh
 ledger client standup NAME --days mon                                   # every Monday
@@ -38,7 +38,8 @@ even if it doesn't work in tickets.
 A client can be part of another: a product that started inside your company, or one engagement
 of several for the same consulting firm. It keeps its own chip, Today, week, time spent and
 standup, and its time also counts in the other client's views, with a subtotal per client. Set it
-on its Projects page or with `ledger client parent "Globex Labs" Globex` (leave the parent out to
+in its settings (**⚙ settings** next to the client's name on any page) or with
+`ledger client parent "Globex Labs" Globex` (leave the parent out to
 undo). Time trackers stay per client: each client's own time is what's entered into its tracker.
 
 ## Entering time into your time tracker
@@ -47,7 +48,7 @@ Ledger works with any time tracker (Toggl, Harvest, Clockify, Jira Tempo, your c
 because it never talks to the tracker itself: a session enters the time, through the browser
 (e.g. Claude in Chrome) or the tracker's API with your own credentials. Ledger never holds them.
 
-**Set up each client's tracker** on the Projects page (Time tracker for …) or with
+**Set up each client's tracker** from **⚙ time tracker** on its Time page or week, or with
 `ledger client tracker <client> --name Harvest --where "…" --map "billing-api=Billing platform"`:
 its name, where the time goes in its own words (a workspace, account or URL), the tracker's
 project names where they differ from Ledger's, and how each entry's description reads

@@ -1,0 +1,64 @@
+{# Settings where they're used: a client's dialogs, opened from the gear by its name, the Time
+   page and the Standup card. Each saves and comes back to the page it was opened on. #}
+{% if setup %}{% set c = setup.client %}{% set t = setup.tracker %}{% set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+<dialog id="dlg-client" aria-labelledby="dlg-client-h">
+  <div class="dlg-head"><h2 id="dlg-client-h">{{ c }}</h2><form method="dialog"><button class="small" aria-label="Close">Close</button></form></div>
+  {% if not setup.subs %}<form method="post" action="/clients/setup" class="stack">
+    <input type="hidden" name="client" value="{{ c }}"><input type="hidden" name="next" value="{{ here }}">
+    <label for="dc-parent">Part of</label>
+    <select id="dc-parent" name="parent"><option value="">nothing: on its own</option>{% for n in setup.others %}<option {{ "selected" if n == setup.parent }}>{{ n }}</option>{% endfor %}</select>
+    <span class="why">A client that's part of another (a product inside your company, one engagement of a consulting firm) keeps its own pages, and its time also counts in the other's, with a subtotal per client.</span>
+    <button type="submit">Save</button>
+  </form>{% else %}<p class="why">Includes {{ setup.subs|join(", ") }}: their time counts here too.</p>{% endif %}
+  <hr>
+  <form method="post" action="/clients/branch-tickets" class="stack">
+    <input type="hidden" name="client" value="{{ c }}"><input type="hidden" name="next" value="{{ here }}">
+    <span><strong>Tickets</strong> <span class="why">{{ "from branch names" if setup.branch_tickets else "none: time by project" }}</span></span>
+    <span class="why">{% if setup.branch_tickets %}A ticket in a branch name (feature/abc-42-retries → ABC-42) counts as that ticket's time. Switch it off for a client that doesn't work in tickets.{% else %}Branch names aren't read for tickets: time is by project.{% endif %}</span>
+    <input type="hidden" name="on" value="{{ '0' if setup.branch_tickets else '1' }}"><button type="submit">{{ "Switch off" if setup.branch_tickets else "Read tickets from branch names" }}</button>
+  </form>
+  <hr>
+  <p class="why">Time tracker: {% if t.name %}{{ t.name }}{% else %}none{% endif %} · <a href="#" data-dialog="dlg-tracker">change</a>. Standup: {% if setup.standup_days %}{% for i in setup.standup_days %}{{ setup.weekdays[i] }}{{ ", " if not loop.last }}{% endfor %}{% if setup.schedule.every == 2 %}, every other week{% endif %}{% else %}none{% endif %} · <a href="#" data-dialog="dlg-standup">change</a>.</p>
+  <hr>
+  <form method="post" action="/clients/archive" class="stack">
+    <input type="hidden" name="client" value="{{ c }}">
+    <span class="why">Stopped working for {{ c }}? Archiving takes it off the chips, Today and Time and makes its projects read-only; its history stays under Past clients on Projects, to export or bring back.</span>
+    <button type="submit" class="small">Archive {{ c }}</button>
+  </form>
+</dialog>
+<dialog id="dlg-tracker" aria-labelledby="dlg-tracker-h">
+  <div class="dlg-head"><h2 id="dlg-tracker-h">Time tracker for {{ c }}</h2><form method="dialog"><button class="small" aria-label="Close">Close</button></form></div>
+  <p class="why">Where {{ c }}'s time goes. Ledger never connects to it or holds its login: you enter the time (each day's Time page has it ready to copy), or a session does, through the browser or the tracker's API. Leave the name empty if {{ c }}'s time isn't entered anywhere.</p>
+  <form method="post" action="/clients/tracker" class="stack">
+    <input type="hidden" name="client" value="{{ c }}"><input type="hidden" name="next" value="{{ here }}">
+    <label for="dt-name">Tracker</label><input id="dt-name" name="name" maxlength="60" value="{{ t.name }}" placeholder="e.g. Harvest, the company timesheet">
+    <label for="dt-where">Where the time goes</label><input id="dt-where" name="where" maxlength="200" value="{{ t.where }}" placeholder="its workspace, account or URL">
+    <label for="dt-desc">Description</label><input id="dt-desc" name="description" maxlength="100" value="{{ t.description }}">
+    <span class="why">How each entry reads: {ticket}, {title}, {note} and {project} are filled in.</span>
+    <label for="dt-map">Project names in the tracker</label><textarea id="dt-map" name="projects" rows="{{ [setup.projects|length, 2]|max }}" placeholder="{% for n in setup.projects %}{{ n }} = …{{ "\n" if not loop.last }}{% endfor %}">{% for k, v in t.projects.items() %}{{ k }} = {{ v }}{{ "\n" if not loop.last }}{% endfor %}</textarea>
+    <span class="why">Only where they differ, one per line: <code>ledger project = tracker project</code>.</span>
+    <span>How time gets into it</span>
+    <span><label style="margin-right:12px"><input type="radio" name="entry" value="hand" {{ "checked" if t.entry != "session" }}> I enter it by hand</label><label><input type="radio" name="entry" value="session" {{ "checked" if t.entry == "session" }}> a session enters it</label></span>
+    <label for="dt-round">Round to</label>
+    <select id="dt-round" name="round_minutes">{% for m in (1, 5, 6, 10, 15, 30) %}<option value="{{ m }}" {{ "selected" if t.round_minutes == m }}>{{ m }} minute{{ "s" if m != 1 }}</option>{% endfor %}</select>
+    <label for="dt-mode">Rounding</label>
+    <select id="dt-mode" name="round_mode">{% for m, label in (("nearest", "fair: the day's total to the nearest step"), ("up", "up"), ("down", "down"), ("each", "each entry on its own")) %}<option value="{{ m }}" {{ "selected" if t.round_mode == m }}>{{ label }}</option>{% endfor %}</select>
+    <label><input type="checkbox" name="round_carry" {{ "checked" if t.round_carry }}> Carry each day's leftover minutes to the next day of the week</label>
+    <button type="submit" class="primary">Save</button>
+  </form>
+</dialog>
+<dialog id="dlg-standup" aria-labelledby="dlg-standup-h">
+  <div class="dlg-head"><h2 id="dlg-standup-h">Standups for {{ c }}</h2><form method="dialog"><button class="small" aria-label="Close">Close</button></form></div>
+  <form method="post" action="/clients/setup" class="stack">
+    <input type="hidden" name="client" value="{{ c }}"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="standup" value="set">
+    <span>Days</span>
+    <span>{% for d in setup.weekdays %}<label style="margin-right:10px"><input type="checkbox" name="day_{{ d }}" {{ "checked" if loop.index0 in setup.standup_days }}> {{ d }}</label>{% endfor %}</span>
+    <span class="why">None ticked: no standup.</span>
+    <label for="ds-every">How often</label>
+    <select id="ds-every" name="every"><option value="1">every week</option><option value="2" {{ "selected" if setup.schedule.every == 2 }}>every other week</option></select>
+    <label for="ds-start">Every other week: the date of one meeting</label>
+    <input id="ds-start" name="start" type="date" value="{{ setup.schedule.start.isoformat() if setup.schedule.start else '' }}">
+    <button type="submit" class="primary">Save</button>
+  </form>
+</dialog>
+{% endif %}

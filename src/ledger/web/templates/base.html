@@ -83,6 +83,13 @@
   label { font-size:13px; color:var(--muted); }
   :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   form.stack { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding:12px 0; max-width:40em; }
+  dialog { border:1px solid var(--line); border-radius:10px; padding:18px; background:var(--panel); color:inherit; width:min(560px, calc(100vw - 32px)); max-height:calc(100vh - 48px); }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  dialog hr { border:0; border-top:1px solid var(--line); margin:14px 0; }
+  .dlg-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:6px; }
+  .dlg-head h2 { margin:0; }
+  .gear { background:none; border:0; color:var(--muted); cursor:pointer; font-size:15px; padding:2px 6px; }
+  .gear:hover { color:inherit; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   table.spent { max-width:420px; margin:8px 0; }
@@ -137,7 +144,19 @@
     {% block body %}{% endblock %}
   </div></main>
 </div>
+{% include "_dialogs.html" %}
 <script>
+// Dialogs: a button or link with data-dialog opens that dialog; a click outside closes it.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-dialog]");
+  if (b) {
+    e.preventDefault();
+    const d = document.getElementById(b.dataset.dialog);
+    if (d) { document.querySelectorAll("dialog[open]").forEach((o) => o.close()); d.showModal(); }
+    return;
+  }
+  if (e.target.tagName === "DIALOG") e.target.close();
+});
 // Copy buttons: data-copy names the element whose text is copied. Off a secure origin the
 // clipboard API isn't there, so the text is selected for copying by hand instead.
 document.addEventListener("click", (e) => {
@@ -162,7 +181,8 @@ const unsaved = () => [...document.querySelectorAll("input:not([type=hidden]), t
 setInterval(() => {
   const a = document.activeElement;
   const typing = a && a.matches("input, textarea, select");
-  if (document.visibilityState === "visible" && !typing && !unsaved()) location.reload();
+  const dialog = document.querySelector("dialog[open]");  // never under an open dialog
+  if (document.visibilityState === "visible" && !typing && !dialog && !unsaved()) location.reload();
 }, 60000);
 </script>{% endif %}
 </body>

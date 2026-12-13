@@ -35,7 +35,8 @@ fill themselves in. To import past sessions once: `python3 ~/.claude/hooks/ledge
 `~/.ledger-token`. Folders that match no project show on the Time page, where you assign them.
 
 A ticket in a branch name (`feature/abc-42-retries` → ABC-42) counts as that ticket's time. For a
-client that doesn't work in tickets (your own company, say), switch that off on its Projects page
+client that doesn't work in tickets (your own company, say), switch that off in its settings
+(**⚙ settings** next to its name)
 or with `ledger client tickets NAME --off`: its time is by project, whatever the branches are
 called. A client without tickets has no standup, and its week shows time by project.
 
@@ -64,7 +65,7 @@ into the next day's rounding, Monday to Sunday: a day 7 minutes under makes the 
 7 minutes more before it's rounded, so the week stays within one step of the exact week, not only
 each day. A day already entered keeps what was entered, and the carry continues from it.
 
-Set these per client on its Projects page (Time tracker) or with
+Set these per client from **⚙ time tracker** on its Time page or week, or with
 `ledger client tracker NAME --round 6 --round-mode nearest --carry`. The Time page shows the exact total
 next to the rounded one. A day already entered into the tracker keeps the rounding it was entered
 with, so changing the rule doesn't show it as changed.
