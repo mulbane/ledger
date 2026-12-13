@@ -311,7 +311,10 @@ def home(request: Request, day: str | None = None):
                 "today_minutes": v["minutes"],
                 "by_client": v["by_client"],
                 "focus": focus,
-                "todays": todays,
+                # A client that doesn't work in tickets has no standup here.
+                "todays": todays
+                if (work.uses_tickets(db, ids) or (todays or {}).get("notes"))
+                else None,
                 "notes": todays.get("notes") if todays else None,
                 "standup_open": before,
                 "decisions": work.unposted(db, ids),
@@ -386,6 +389,7 @@ def _past_day(request: Request, d: date, today: date, now: datetime, tz):
                 "timeline": timeline,
                 "minutes": v["minutes"],
                 "by_client": v["by_client"],
+                "tickets": work.uses_tickets(db, ids),
             },
             c=None,
             today=d,
@@ -440,6 +444,7 @@ def projects_page(request: Request, note: str = ""):
             note=note,
             now=datetime.now(UTC),
             tracker=tracker.get(db, chosen) if chosen and chosen != timetrack.ALL else None,
+            branch_tickets=service.branch_tickets(db, chosen),
             client_projects=[p.name for p in timetrack.mine(db, chosen)] if chosen else [],
             export_start=(date.today() - timedelta(days=365)).isoformat(),
             export_end=date.today().isoformat(),
@@ -478,6 +483,29 @@ async def client_tracker(request: Request):
     return RedirectResponse(
         "/projects?" + urlencode({"client": client, "note": note}) + "#tracker", 303
     )
+
+
+@app.post("/clients/branch-tickets")
+async def client_branch_tickets(request: Request):
+    """Whether a ticket in a branch name counts for this client."""
+    auth.actor(request)
+    f = await _form(request)
+    on = f.get("on") == "1"
+    try:
+        with session() as db:
+            name, changed = service.set_branch_tickets(
+                db, (f.get("client") or "").strip(), on, source="board"
+            )
+        note = (
+            f"Tickets from branch names are on for {name}."
+            if on
+            else f"Tickets from branch names are off for {name}"
+            + (f"; {changed} past events are plain project time now." if changed else ".")
+        )
+        target = name
+    except service.WriteRefused as e:
+        note, target = str(e), f.get("client") or ""
+    return RedirectResponse("/projects?" + urlencode({"client": target, "note": note}), 303)
 
 
 @app.post("/clients/archive")
@@ -747,11 +775,16 @@ def time_week_page(request: Request, of: str | None = None):
     with session() as db:
         chosen, names = _pick_client(request, db, allow_all=True)
         w = timetrack.week(db, chosen, d)
+        by_project: dict[str, float] = {}
+        for (proj, _tid), m in w["totals"]:
+            by_project[proj] = by_project.get(proj, 0) + m
         return _page(
             request,
             "time_week.html",
             page="time",
             w=w,
+            by_project=sorted(by_project.items(), key=lambda x: -x[1]),
+            any_ticket=any(tid for (_p, tid), _m in w["totals"]),
             client=chosen,
             client_names=names,
             prev=w["monday"] - timedelta(days=7),

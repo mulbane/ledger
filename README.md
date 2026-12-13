@@ -53,9 +53,11 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   conversation, are kept until you're done with them.
 - **Standups.** A short draft each weekday from what moved and where the time went, ready before your
   standup. See [standups](docs/standups.md).
-- **Time per ticket** from session activity, rounded to billable steps, with corrections and meetings.
-  See [time tracking](docs/time-tracking.md).
-- **Several clients.** Projects belong to clients, and every page shows one client at a time, or all of them together on Today, Time and the week, with a subtotal per client. Archive a client you've stopped working for, and its history stays exportable.
+- **Time per ticket** from session activity, rounded to billable steps, with corrections and meetings,
+  for whatever time tracker each client uses. See [time tracking](docs/time-tracking.md).
+- **Time spent on a project** over its whole life, month by month, as a page and a CSV, with work
+  from before you used Ledger estimated from commit history and always marked as an estimate.
+- **Several clients.** Projects belong to clients, and every page shows one client at a time, or all of them together on Today, Time and the week, with a subtotal per client. A client that doesn't work in tickets (your own company, say) gets its time by project and no standup. Archive a client you've stopped working for, and its history stays exportable.
 
 ## Your data
 

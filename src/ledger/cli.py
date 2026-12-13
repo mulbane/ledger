@@ -262,6 +262,23 @@ def spent_cmd(project: str):
         typer.echo(f"  {m['label']:9} {m['tracked']:6}h tracked{est}")
 
 
+@client_app.command("tickets")
+def client_tickets(name: str, off: bool = typer.Option(False, "--off", help="Switch it off")):
+    """Whether a ticket in a branch name (feature/abc-42-…) counts for this client. --off for a
+    client that doesn't work in tickets: its time is by project."""
+    from . import service
+    from .db import session
+
+    try:
+        with session() as db:
+            done, changed = service.set_branch_tickets(db, name, not off, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    state = "off" if off else "on"
+    extra = f" ({changed} past events now plain project time)" if changed else ""
+    typer.echo(f"Tickets from branch names are {state} for {done}{extra}.")
+
+
 @client_app.command("archive")
 def client_archive(name: str):
     """Archive a client you've stopped working for: off the chips, Today and Time; its

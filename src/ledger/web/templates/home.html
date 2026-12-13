@@ -28,7 +28,7 @@
 {% if past %}
 <div class="grid2">
   <div>
-    <section class="card">
+    {% if past.tickets or past.notes %}<section class="card">
       <div class="section-title"><h2>What moved</h2><span class="count">{{ past.moved|length }}</span></div>
       {% if past.moved %}<div class="rows">{% for m in past.moved %}
         <div class="row"><span class="tid">{{ m.tracker_id }}</span><span>{% if m.title %}{{ m.title }} {% endif %}<span class="st {{ m.state|replace(' ', '-') }}">{{ m.state }}</span>{% if (past.moved|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ m.project }}</span>{% endif %}</span><span class="meta">{{ m.at|clock }}</span></div>
@@ -37,13 +37,13 @@
     <section class="card">
       <div class="section-title"><h2>Standup</h2><a class="why" href="/standups?client={{ client|urlencode }}">all days</a></div>
       {% if past.notes %}{% set n = past.notes %}{% include "_notes.html" %}{% else %}<p class="why">No standup saved for this day.</p>{% endif %}
-    </section>
+    </section>{% endif %}
   </div>
   <div>
     <section class="card tl">
       <div class="section-title"><h2>Time</h2><a class="why" href="/time/{{ today }}?client={{ client|urlencode }}">edit</a></div>
       {% if past.timeline %}<div class="rows">{% for r in past.timeline %}
-        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else r.note) }}{% if client == ALL %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
+        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else (r.note or r.project)) }}{% if client == ALL %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
       {% endfor %}</div>
       <div class="total"><span>Total</span><span>{{ hm(past.minutes) }}</span></div>
       {% if client == ALL and past.by_client|length > 1 %}{% for cl, m in past.by_client %}<div class="row sub"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}{% else %}<p class="why">No time this day.</p>{% endif %}
@@ -56,8 +56,8 @@
 <section class="card">
   {% if c.now %}<div class="now">
     <div>{% if c.now.active %}<span class="live"></span><span class="why">Now</span>{% else %}<span class="why">Last worked on, {% if c.now.at.astimezone(tz).date() == today %}{{ c.now.at|clock }}{% else %}{{ c.now.at|when }}{% endif %}</span>{% endif %}
-      <div class="big">{{ ticket(c.now.tracker_id, c.now.title) }}</div>
-      <span class="why">{{ c.now.project }}</span></div>
+      <div class="big">{{ ticket(c.now.tracker_id, c.now.title or (None if c.now.tracker_id else c.now.project)) }}</div>
+      {% if c.now.tracker_id or c.now.title %}<span class="why">{{ c.now.project }}</span>{% endif %}</div>
     <div class="why">{% if c.now.today %}{{ hm(c.now.today) }} on it today{% elif c.now.active %}just started{% endif %}</div>
   </div>{% else %}<p class="why">Nothing yet today.</p>{% endif %}
 </section>
@@ -89,7 +89,7 @@
     <section class="card tl">
       <div class="section-title"><h2>Today so far</h2><a class="why" href="/time?client={{ client|urlencode }}">edit</a></div>
       {% if c.timeline %}<div class="rows">{% for r in c.timeline %}
-        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else r.note) }}{% if client == ALL %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
+        <div class="row"><span class="when">{{ r.start|clock }}–{{ r.end|clock }}</span><span>{{ ticket(r.tracker_id, (r.title|short_title) if r.title else (r.note or r.project)) }}{% if client == ALL %}<br><span class="why">{{ r.client }}</span>{% endif %}</span><span class="meta">{{ hm(r.minutes) }}</span></div>
       {% endfor %}</div>
       <div class="total"><span>Total today</span><span>{{ hm(c.today_minutes) }}</span></div>
       {% if client == ALL and c.by_client|length > 1 %}{% for cl, m in c.by_client %}<div class="row sub"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}{% else %}<p class="why">No time yet today.</p>{% endif %}

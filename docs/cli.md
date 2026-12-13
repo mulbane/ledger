@@ -19,6 +19,12 @@ ledger db move --to <database URL>    # copy everything to another database (--f
 ledger seed-demo                  # made-up demo data and a demo / demo user
 ledger client archive <name>      # a client you stopped working for: off Today/Time, read-only, kept under Past clients
 ledger client unarchive <name>    # bring it back (ledger client list shows both)
+ledger client tracker <name> --name Harvest --where "Acme workspace"   # where its time goes
+ledger client tickets <name> --off   # a client without tickets: its time is by project
+ledger spent <project>            # time spent over its life, by month (tracked and estimated)
+git log --no-merges --author="you@example.com" --format=%aI | ledger estimate git <project>
+                                  # estimate time before tracking began from commit times
+ledger estimate clear <project>   # remove those estimates
 ```
 
 Example Kubernetes manifests (placeholders only) are in [`deploy/kubernetes/`](../deploy/kubernetes/).

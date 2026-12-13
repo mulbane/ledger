@@ -206,10 +206,11 @@ def snap(when: datetime, step: int = QUARTER) -> datetime:
 BASE_BRANCHES = ("main", "master", "dev", "develop", "development", "staging", "trunk", "HEAD")
 
 
-def branch_label(branch: str | None) -> str | None:
-    """What may be kept about a branch with no ticket in it; None when it has a ticket."""
+def branch_label(branch: str | None, ignore_ticket: bool = False) -> str | None:
+    """What may be kept about a branch with no ticket in it; None when it has a ticket (unless
+    `ignore_ticket`: what looked like one isn't, e.g. a key the client doesn't use)."""
     b = (branch or "").strip()
-    if not b or ticket_in_branch(b):
+    if not b or (not ignore_ticket and ticket_in_branch(b)):
         return None
     return b if b in BASE_BRANCHES else "another branch"
 

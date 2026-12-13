@@ -827,3 +827,18 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
         "draft": d,
         "until": cutoff(today) if is_standup_day(today) else None,
     }
+
+
+def ticket_prefixes(db: Session, ids: list[int]) -> set[str]:
+    """The ticket keys (ABC in ABC-42) these projects' handoffs have used."""
+    found = db.scalars(
+        select(Handoff.tracker_id)
+        .where(Handoff.project_id.in_(ids or [0]), Handoff.tracker_id.is_not(None))
+        .distinct()
+    )
+    return {t.split("-", 1)[0].upper() for t in found if t and "-" in t}
+
+
+def uses_tickets(db: Session, ids: list[int]) -> bool:
+    """Whether a client works in tickets at all: its standups and ticket views depend on it."""
+    return bool(ticket_prefixes(db, ids))

@@ -140,6 +140,62 @@ def _set_archived(db: Session, names: set[str]) -> None:
         row.value = value
 
 
+NO_BRANCH_TICKETS_KEY = "no_branch_tickets"
+
+
+def branch_tickets(db: Session, client: str | None) -> bool:
+    """Whether a ticket in a branch name (feature/abc-42-…) counts as a ticket for this client.
+    On unless switched off: a client that doesn't work in tickets (your own company, say) gets
+    plain project time, whatever its branches are called."""
+    import json
+
+    row = db.get(Meta, NO_BRANCH_TICKETS_KEY)
+    off = {c.lower() for c in json.loads(row.value)} if row else set()
+    return (client or "").lower() not in off
+
+
+def set_branch_tickets(db: Session, client: str, on: bool, *, source: str) -> tuple[str, int]:
+    """Switch tickets from branch names on or off for a client. Switching off also clears the
+    tickets its past activity got from branch names (the branch itself was never kept, so
+    switching back on applies from then on). Returns the client's name and events changed."""
+    import json
+
+    from .models import ActivityEvent
+
+    name = next(
+        (
+            p.client
+            for p in projects(db, include_archived=True)
+            if p.client and p.client.lower() == client.strip().lower()
+        ),
+        None,
+    )
+    if name is None:
+        raise WriteRefused(f"No client named {client!r}.")
+    check_cap(db)
+    row = db.get(Meta, NO_BRANCH_TICKETS_KEY)
+    off = set(json.loads(row.value)) if row else set()
+    off = {c for c in off if c.lower() != name.lower()} | (set() if on else {name})
+    value = json.dumps(sorted(off))
+    if row is None:
+        db.add(Meta(key=NO_BRANCH_TICKETS_KEY, value=value))
+    else:
+        row.value = value
+    changed = 0
+    if not on:
+        ids = [p.id for p in projects(db, include_archived=True) if (p.client or "") == name]
+        for e in db.scalars(
+            select(ActivityEvent).where(
+                ActivityEvent.project_id.in_(ids or [0]), ActivityEvent.tracker_id.is_not(None)
+            )
+        ):
+            e.tracker_id, e.branch_label = None, "another branch"
+            changed += 1
+    log(db, source, "branch tickets", None, f"{'on' if on else 'off'}: {name}")
+    db.commit()
+    return name, changed
+
+
 def archive_client(db: Session, client: str, *, source: str) -> str:
     """The client leaves the chips, Today and Time; its projects become read-only; its history
     stays under Past clients. Returns the client's name as spelled on its projects."""

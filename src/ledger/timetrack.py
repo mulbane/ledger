@@ -27,7 +27,15 @@ from .rules import (
     time_blocks,
     to_quarters,
 )
-from .service import WriteRefused, check_cap, check_text, log, projects, writable
+from .service import (
+    WriteRefused,
+    branch_tickets,
+    check_cap,
+    check_text,
+    log,
+    projects,
+    writable,
+)
 from .service import tracker_id as _tracker_id
 from .sources.claude_code import EVENTS
 
@@ -100,14 +108,17 @@ def record(
     ):
         return None  # already recorded
     p = _project_for(db, folder)
+    tid = ticket_in_branch(branch)
+    if tid and p and not branch_tickets(db, p.client):
+        tid = None  # this client doesn't work in tickets: WORD-42 in a branch is just a name
     e = ActivityEvent(
         at=when,
         event=kind,
         session_id=sid,
         dir=folder,
         project_id=p.id if p else None,
-        tracker_id=ticket_in_branch(branch),
-        branch_label=branch_label(branch),
+        tracker_id=tid,
+        branch_label=None if tid else branch_label(branch, ignore_ticket=True),
         source=source,
     )
     db.add(e)

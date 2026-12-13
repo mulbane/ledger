@@ -34,6 +34,11 @@ fill themselves in. To import past sessions once: `python3 ~/.claude/hooks/ledge
 `$LEDGER_TOKEN_FILE`, then `client_token_file`, then `$CLAUDE_CONFIG_DIR/ledger-token`, then
 `~/.ledger-token`. Folders that match no project show on the Time page, where you assign them.
 
+A ticket in a branch name (`feature/abc-42-retries` → ABC-42) counts as that ticket's time. For a
+client that doesn't work in tickets (your own company, say), switch that off on its Projects page
+or with `ledger client tickets NAME --off`: its time is by project, whatever the branches are
+called. A client without tickets has no standup, and its week shows time by project.
+
 How time is counted: each minute belongs to the latest prompt's ticket; a reply extends the block
 for as long as it ran, up to `max_reply_minutes` (90) from its prompt; a gap over `idle_minutes`
 ends it. What a long-running session does after a notification (a background task finishing,
