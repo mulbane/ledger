@@ -39,6 +39,16 @@ function correct(d) {  // values arrive as data attributes: any name is safe
       <form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="no"><button type="submit" class="quiet">Drop</button></form></span>
   </div>{% endfor %}
 </section>{% endif %}
+{% set copy = v.entered.entries if v.entered else [] %}
+{% if copy %}<section class="card">
+  <div class="section-title"><h2>In {{ v.tracker.name if v.tracker and v.tracker.name else "the tracker" }}</h2><span class="why">{% if v.entered.from_tracker %}copied from it{% else %}as entered{% endif %} {{ v.entered.entered_at|when }}</span></div>
+  {% for e in copy %}<div class="time-row">
+    <span class="when">{{ e.start|clock }}–{{ e.end|clock }}</span>
+    <span>{{ e.description or "" }}{% if e.project %}<br><span class="kind">{{ e.project }}</span>{% endif %}</span>
+    <span class="dur">{{ hm(e.minutes) }}</span><span></span>
+  </div>{% endfor %}
+  <div class="total"><span>Total</span><span>{{ hm(v.entered.minutes) }}</span></div>
+</section>{% endif %}
 {% if v.possible %}<section class="card">
   <h2>Possible time</h2>
   <p class="why">Quick prompts with long gaps between them, so little of it was counted. Were you working through it? Keep it (with another ticket if you like) or drop it.</p>
@@ -49,6 +59,8 @@ function correct(d) {  // values arrive as data attributes: any name is safe
     <span><form method="post" action="/time/{{ v.day }}/possible" style="display:inline-flex;gap:6px"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="id" value="{{ p.id }}"><input name="tracker_id" placeholder="{{ p.tracker_id or 'ticket' }}" size="8" aria-label="Ticket"><button type="submit" name="action" value="keep" class="primary">Keep</button><button type="submit" name="action" value="drop" class="small">Drop</button></form></span>
   </div>{% endfor %}
 </section>{% endif %}
+{% if copy %}<section class="card"><details>
+  <summary><strong>Ledger's record</strong> <span class="why">what sessions show for the day ({{ hm(v.minutes) }}), kept as evidence</span></summary>{% endif %}
 <section class="card">
   <div class="section-title"><h2>Time</h2>
     <span class="why">{% if v.tracker and v.tracker.name %}{% set tn = v.tracker.name %}{% if v.entered %}{% if v.entered.changed %}<strong>Changed since it was entered in {{ tn }}</strong> ({{ v.entered.entered_at|when }}){% else %}In {{ tn }} since {{ v.entered.entered_at|when }}{% endif %}{% elif v.rows %}Not in {{ tn }} yet{% endif %}{% endif %}</span></div>
@@ -63,6 +75,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
   {% else %}<p class="why">No time recorded this day.</p>{% endfor %}
   {% if v.rows %}<div class="total"><span>Total</span><span>{{ hm(v.minutes) }}</span></div>{% endif %}
 </section>
+{% if copy %}</details></section>{% endif %}
 <section class="card">
   <h2 id="add">Add or correct time</h2>
   <p class="why">A meeting, or a correction: what you enter here replaces computed time wherever they overlap.</p>
@@ -85,6 +98,10 @@ function correct(d) {  // values arrive as data attributes: any name is safe
   {% if v.totals %}<div class="total"><span>Total</span><span>{{ hm(v.minutes) }}</span></div>{% endif %}
   {% if v.by_client|length > 1 %}{% for cl, m in v.by_client %}<div class="row"><span></span><span class="why">{{ cl }}</span><span class="meta">{{ hm(m) }}</span></div>{% endfor %}{% endif %}
 </section>
+{% if v.not_billed %}<section class="card"><details>
+  <summary><strong>Not billed</strong> <span class="why">{{ v.not_billed|length }} stretch{{ "es" if v.not_billed|length != 1 }} that may have been work, left out when the day was entered</span></summary>
+  {% for p in v.not_billed %}<div class="time-row"><span class="when">{{ p.start|clock }}–{{ p.end|clock }}</span><span>{% if p.tracker_id %}<span class="tid">{{ p.tracker_id }}</span> {% endif %}<span class="kind">{{ p.project }} · {{ p.prompts }} prompt{{ "s" if p.prompts != 1 }}</span></span><span class="dur">{{ hm(p.minutes) }}</span><span></span></div>{% endfor %}
+</details></section>{% endif %}
 {% if v.excluded %}<section class="card"><details>
   <summary><strong>Not billable</strong> <span class="why">{{ v.excluded|length }} stretch{{ "es" if v.excluded|length != 1 }}</span></summary>
   {% for x in v.excluded %}<div class="time-row"><span class="when">{{ x.start|clock }}–{{ x.end|clock }}</span><span class="why">{{ x.note }}</span><span class="dur">{{ hm((x.end - x.start).total_seconds() / 60) }}</span>

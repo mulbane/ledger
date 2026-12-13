@@ -327,12 +327,23 @@ def build(*, trusted: bool = False) -> MCPServer:
         return run(ctx, fn)
 
     @server.tool(annotations=WRITE, structured_output=False)
-    def mark_entered(ctx: Context, client: str, date: str, settled: bool = False) -> str:
+    def mark_entered(
+        ctx: Context,
+        client: str,
+        date: str,
+        settled: bool = False,
+        entries: list[dict] | None = None,
+    ) -> str:
         """After entering a day's rows into the client's time tracker (and checking them there):
-        remember it, so the
-        day isn't entered twice. A later change to that day shows as changed since entered.
-        Refused while the day has anything in `to_settle` (see time_day), unless the user said
-        to enter the day as it is: then pass settled=true."""
+        remember it, with a copy of what went in, so the day isn't entered twice. A later change
+        to that day shows as changed since entered. Refused while the day has anything in
+        `to_settle` (see time_day), unless the user said to enter the day as it is: then pass
+        settled=true.
+
+        `entries`: what the tracker has for the day when it differs from Ledger's rows (a day
+        entered before Ledger knew about it, or changed in the tracker): a list of {start, end
+        (ISO times with a timezone), project, description} read from the tracker. Ledger keeps
+        that copy as what was billed, and its own record as evidence; nothing else changes."""
 
         def fn(db):
             t = timetrack.mark_entered(
@@ -341,8 +352,14 @@ def build(*, trusted: bool = False) -> MCPServer:
                 _date.fromisoformat(date),
                 source=SOURCE,
                 settled=settled,
+                entries=entries,
             )
-            return {"entered": True, "date": t.day.isoformat(), "minutes": round(t.minutes)}
+            return {
+                "entered": True,
+                "date": t.day.isoformat(),
+                "minutes": round(t.minutes),
+                "copied_from_tracker": bool(t.from_tracker),
+            }
 
         return run(ctx, fn)
 

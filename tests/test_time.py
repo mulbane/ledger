@@ -705,3 +705,74 @@ def test_carry_keeps_a_week_within_one_step(s):
         carried = timetrack.week(db, "Acme Robotics", monday)["minutes"]
     assert plain == 300
     assert abs(carried - 335) <= 7.5 and carried == 330
+
+
+def test_an_entered_day_keeps_the_trackers_copy_and_ledgers_record(s, board):
+    """Copied from the tracker: the tracker's entries are what was billed, shown first; Ledger's
+    own record stays as evidence and never shows the day as changed; time Ledger wasn't sure
+    about is kept as not billed, out of the to-do list."""
+    from ledger import tracker
+
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=3)).date()
+    t = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        tracker.save(db, "Acme Robotics", name="Harvest")
+        timetrack.record(
+            db,
+            dir="billing-api",
+            branch="feature/abc-1",
+            session_id="s",
+            event="UserPromptSubmit",
+            at=t,
+        )
+        timetrack.record(
+            db,
+            dir="billing-api",
+            branch="feature/abc-1",
+            session_id="s",
+            event="Stop",
+            at=t + timedelta(minutes=60),
+        )
+        db.commit()
+        entries = [
+            {
+                "start": t.isoformat(),
+                "end": (t + timedelta(minutes=73)).isoformat(),
+                "project": "Billing",
+                "description": "ABC-1 Retry webhooks",
+            },
+            {
+                "start": (t + timedelta(hours=2)).isoformat(),
+                "end": (t + timedelta(hours=2, minutes=45)).isoformat(),
+                "project": "Meetings",
+                "description": "Planning",
+            },
+        ]
+        timetrack.mark_entered(db, "Acme Robotics", d, source="test", entries=entries)
+        db.commit()
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 60, "Ledger's own record is unchanged"
+        assert v["entered"]["minutes"] == 118 and v["entered"]["from_tracker"]
+        assert not v["entered"]["changed"]
+        assert [e["description"] for e in v["entered"]["entries"]] == [
+            "ABC-1 Retry webhooks",
+            "Planning",
+        ]
+        w = timetrack.week(db, "Acme Robotics", d)
+        day = next(x for x in w["days"] if x["day"] == d)
+        assert (day["minutes"], day["ledger_minutes"]) == (118, 60)
+        with pytest.raises(service.WriteRefused):
+            timetrack.mark_entered(
+                db, "Acme Robotics", d, source="test", entries=[{"start": "09:00", "end": "10:00"}]
+            )
+    page = board.get(f"/time/{d}?client=Acme+Robotics").text
+    assert "In Harvest" in page and "Ledger's record" in page and "Planning" in page
+
+
+def test_not_billed_on_an_entered_day_is_kept_out_of_the_way():
+    view = {"rows": [], "possible": [{"id": "x"}], "proposals": []}
+    assert timetrack.to_settle(view)["possible"] == 1
+    entered = {**view, "possible": [], "not_billed": [{"id": "x"}]}
+    assert timetrack.to_settle(entered)["possible"] == 0

@@ -4,10 +4,16 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- An entered day keeps a copy of what went into the tracker and shows it first, with Ledger's own
+  record folded underneath as evidence; the week counts what was billed. Days already in a
+  tracker can be copied in (`mark_entered` with `entries`, migration 0005). Possible time left on
+  an entered day moves to a folded "Not billed" section, kept but off the to-do list.
+- Checking uncertain time against the session logs is the first step of entering a day (the
+  example `check-days.md` prompt), not a weekly job.
 - Rounding can carry each day's leftover minutes into the next day of the week (`round_carry`, or
   `--carry` per client), so a week stays within one step of its exact time.
 - Scheduled sessions: an example runner for `claude -p` or `codex exec` with your own login
-  (subscription or API key), prompts for a standup and a weekly time reconciliation that only
+  (subscription or API key), prompts for a standup and a check of uncertain time that only
   proposes, and how to schedule them with cron, launchd or systemd and notice an expired login.
 - Fair rounding: a day's exact total rounds to the nearest step and is shared out across its
   entries by largest remainder, so short entries don't each round up (`round_mode`, default

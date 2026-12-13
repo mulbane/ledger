@@ -215,6 +215,12 @@ class TogglDay(Base):
     day: Mapped[date] = mapped_column(Date)
     minutes: Mapped[float] = mapped_column(Double)
     rows_hash: Mapped[str] = mapped_column(String(64))
+    # What's in the tracker for the day, as JSON: [{start, end, minutes, project, description}].
+    # Shown first for an entered day; Ledger's own record stays underneath as evidence.
+    entries: Mapped[str | None] = mapped_column(Text)
+    # Copied from the tracker (a day entered before Ledger knew about it): the tracker's word is
+    # final, so Ledger's differing record never shows the day as changed.
+    from_tracker: Mapped[bool] = mapped_column(Boolean, default=False)
     entered_by: Mapped[str] = mapped_column(String(50))
     entered_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 

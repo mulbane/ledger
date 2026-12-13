@@ -56,8 +56,11 @@ default for clients without their own.
 
 **Then ask a session** to "enter yesterday's time": it reads the day with `time_day`, which
 returns the tracker and, per row, start, end, minutes, the tracker's project and the description
-to enter. First it settles the day with you:
-- **possible time**: quick prompts with long gaps, little of it counted (keep or drop it);
+to enter. First it checks what Ledger wasn't sure about against the session logs on that machine
+(timestamps only: when you prompted, when tools ran, when a background task started and
+finished), so it only asks you about what the logs can't answer. Then it settles the day with you:
+- **possible time**: quick prompts with long gaps, little of it counted (keep it where the logs
+  show work; what's left out isn't lost, see below);
 - **time without a ticket**, with the branch it was on when that's safe to say (`dev`, `main`);
 - **proposals** waiting;
 - **gaps**: long stretches with nothing recorded (a meeting? work outside a session?).
@@ -67,5 +70,16 @@ It keeps or drops possible time (`settle_possible`), gives untagged time its tic
 `mark_entered`, which refuses a day that still has something to settle unless you've said to
 enter it as it is. The Time and week pages then show the day as entered ("in Harvest"), or as
 **changed since entered** if you correct it afterwards.
+
+**What's billed and what Ledger saw are both kept.** An entered day keeps a copy of what went into
+the tracker, and shows it first. Ledger's own record of the day stays underneath, folded away, as
+evidence. Time that may have been work but wasn't billed moves to a folded **Not billed** section:
+off the to-do list, never deleted.
+
+**A day already in the tracker** (entered before you used Ledger, or changed there since): a
+session can read the tracker's entries and call `mark_entered` with them (`entries`: start, end,
+project, description). Ledger keeps that as what was billed, the week counts it, and its own
+record stays as evidence; nothing else changes. The example prompt
+[`check-days.md`](../examples/scheduled/prompts/check-days.md) does the checking part on its own.
 
 [Back to the README](../README.md)

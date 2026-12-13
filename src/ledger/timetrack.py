@@ -342,7 +342,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
             )
             if label not in untracked.get(r["project"], []):
                 untracked.setdefault(r["project"], []).append(label)
-    return {
+    result = {
         "day": d,
         "client": client,
         "rows": rows,
@@ -364,6 +364,13 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         "by_client": _by_client(rows),
         "projects": sorted(mine, key=lambda p: (p.priority, p.name)),
     }
+    if result["entered"]:
+        # Entered: what's left uncertain isn't a to-do any more. It's kept, out of the way, as
+        # time that may have been work but wasn't billed.
+        result["not_billed"], result["possible"] = result["possible"], []
+    else:
+        result["not_billed"] = []
+    return result
 
 
 def _dismissed_key(d: date) -> str:
@@ -602,6 +609,7 @@ def _day_group(db: Session, d: date, clients: list[str], label: str) -> dict:
         "unassigned": views[0]["unassigned"],
         "proposals": [p for v in views for p in v["proposals"]],
         "possible": [p for v in views for p in v["possible"]],
+        "not_billed": [p for v in views for p in v["not_billed"]],
         "excluded": [x for v in views for x in v["excluded"]],
         "imported": sum(v["imported"] for v in views),
         "tracker": None,
@@ -626,20 +634,76 @@ def toggl_status(db: Session, client: str | None, d: date, rows: list[dict]) -> 
     t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
     if t is None:
         return None
+    tz = _tz()
+    entries = []
+    for e in json.loads(t.entries) if t.entries else []:
+        s, en = datetime.fromisoformat(e["start"]), datetime.fromisoformat(e["end"])
+        entries.append({**e, "start": s.astimezone(tz), "end": en.astimezone(tz)})
     return {
         "entered_at": t.entered_at,
         "by": t.entered_by,
-        "changed": t.rows_hash != rows_hash(rows),
+        "minutes": t.minutes,
+        "entries": entries,
+        "from_tracker": bool(t.from_tracker),
+        # A day copied from the tracker is what the tracker says; Ledger's record is evidence.
+        "changed": (not t.from_tracker) and t.rows_hash != rows_hash(rows),
     }
 
 
+ENTRY_MAX = 60
+
+
+def _clean_entries(entries: list[dict], d: date) -> list[dict]:
+    """A tracker's entries for one day, checked: ISO start and end with a timezone, the
+    project and description as the tracker has them."""
+    if not isinstance(entries, list) or not entries:
+        raise WriteRefused("entries: a list of {start, end, project, description}.")
+    if len(entries) > ENTRY_MAX:
+        raise WriteRefused(f"At most {ENTRY_MAX} entries in a day.")
+    out = []
+    for e in entries:
+        try:
+            s = datetime.fromisoformat(str(e["start"]))
+            en = datetime.fromisoformat(str(e["end"]))
+        except (KeyError, ValueError):
+            raise WriteRefused("Each entry needs start and end as ISO times.") from None
+        if s.tzinfo is None or en.tzinfo is None:
+            raise WriteRefused("Entry times need a timezone, e.g. 2026-01-15T09:30:00-05:00.")
+        if en <= s or en - s > timedelta(hours=24):
+            raise WriteRefused("An entry's end must be after its start, within a day.")
+        project = " ".join(str(e.get("project") or "").split())[:100]
+        description = " ".join(str(e.get("description") or "").split())[:200]
+        for field, text in (("project", project), ("description", description)):
+            if text:
+                check_text(field, text, limit=200)
+        out.append(
+            {
+                "start": s.isoformat(),
+                "end": en.isoformat(),
+                "minutes": round((en - s).total_seconds() / 60, 2),
+                "project": project,
+                "description": description,
+            }
+        )
+    return sorted(out, key=lambda x: x["start"])
+
+
 def mark_entered(
-    db: Session, client: str, d: date, *, source: str, settled: bool = False
+    db: Session,
+    client: str,
+    d: date,
+    *,
+    source: str,
+    settled: bool = False,
+    entries: list[dict] | None = None,
 ) -> TogglDay:
-    """A session entered this day into the client's time tracker: remembered with the day's
-    time as entered. A day
-    with anything left to settle (possible time, time without a ticket, unmatched folders,
-    proposals) is refused unless the user said to enter it as it is (`settled`)."""
+    """A session entered this day into the client's time tracker: remembered with a copy of what
+    went in. A day with anything left to settle (possible time, time without a ticket,
+    proposals) is refused unless the user said to enter it as it is (`settled`).
+
+    With `entries` (start, end, project, description, as the tracker shows them), the day is
+    copied from the tracker as it is there: for a day entered before Ledger knew about it, or
+    entered differently. Nothing of Ledger's own record changes; it stays as evidence."""
     if client == ALL:
         raise WriteRefused("Enter one client's day at a time: name the client.")
     if not _tracker(db, client)["name"]:
@@ -648,22 +712,51 @@ def mark_entered(
             "`ledger client tracker`."
         )
     view = day_own(db, client, d)
-    if not view["rows"]:
+    copied = _clean_entries(entries, d) if entries is not None else None
+    if copied is None and not view["rows"]:
         raise WriteRefused("There's no time on that day to have entered.")
     open_ = {k: v for k, v in to_settle(view).items() if v}
-    if open_ and not settled:
+    if open_ and not settled and copied is None:
         listed = ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in open_.items())
         raise WriteRefused(
             f"{d} still has {listed}. Go through them with the user first (keep or drop "
             "possible time, give untagged time a ticket), or pass settled=true if they said to "
             "enter the day as it is."
         )
+    from_tracker = copied is not None
+    if copied is None:  # what went in is Ledger's rows: keep a copy as they were
+        from . import tracker as _tr
+        from .work import titles as _titles
+
+        tr = _tracker(db, client)
+        titles = _titles(db, list({r["project_id"] for r in view["rows"]}))
+        copied = [
+            {
+                "start": r["start"].isoformat(),
+                "end": r["end"].isoformat(),
+                "minutes": r["minutes"],
+                "project": (tr.get("projects") or {}).get(r["project"], r["project"]),
+                "description": _tr.describe(
+                    tr if tr.get("description") else {"description": _tr.DEFAULT_DESCRIPTION},
+                    ticket=r["tracker_id"],
+                    title=titles.get((r["project_id"], r["tracker_id"])),
+                    note=r["note"],
+                    project=r["project"],
+                ),
+            }
+            for r in view["rows"]
+        ]
     check_cap(db)
     t = db.scalar(select(TogglDay).where(TogglDay.client == (client or ""), TogglDay.day == d))
     if t is None:
         t = TogglDay(client=client or "", day=d)
         db.add(t)
-    t.minutes, t.rows_hash = view["minutes"], rows_hash(view["rows"])
+    if not from_tracker:
+        t.minutes, t.rows_hash, t.from_tracker = view["minutes"], rows_hash(view["rows"]), False
+    else:
+        t.minutes = sum(e["minutes"] for e in copied)
+        t.rows_hash, t.from_tracker = "", True
+    t.entries = json.dumps(copied)
     t.entered_by, t.entered_at = source, datetime.now(UTC)
     log(db, source, "entered", None, f"{client} {d}")
     return t
@@ -812,7 +905,11 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
         days.append(
             {
                 "day": v["day"],
-                "minutes": v["minutes"],
+                # An entered day counts what's in the tracker; Ledger's own is beside it.
+                "minutes": v["entered"]["minutes"]
+                if v.get("entered") and not v["entered"]["changed"]
+                else v["minutes"],
+                "ledger_minutes": v["minutes"],
                 "entered": v["entered"],
                 "proposals": len(v["proposals"]),
             }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run a scheduled session (a standup, a weekly reconciliation) with the coding assistant you're
+# Run a scheduled session (a standup, a check of uncertain time) with the coding assistant you're
 # signed in to: Claude Code (`claude -p`) or Codex (`codex exec`). It uses that CLI's own login,
 # a subscription or an API key, and Ledger's MCP server as you've already set it up for it.
 #
