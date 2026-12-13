@@ -110,7 +110,9 @@ def time_blocks(
     key = None
     waiting = False  # a prompt is out and its reply hasn't finished: that's work, not idle
     asked = None  # when that prompt was sent
-    for at, kind, k in sorted(events, key=lambda e: e[0]):
+    # A reply and the next prompt at the same instant: the reply finishes first, whatever order
+    # the database returned them in.
+    for at, kind, k in sorted(events, key=lambda e: (e[0], e[1] != "stop")):
         if kind == "prompt":
             if cur and (at - cur.end > idle or k != cur.key):
                 if at - cur.end <= idle:

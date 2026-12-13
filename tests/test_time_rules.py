@@ -373,3 +373,25 @@ def test_carry_moves_leftovers_into_the_day():
     assert sum(r["minutes"] for r in round_day(_rows(67), 15, "nearest", carry=8)) == 75
     # Earlier days billed 10 minutes too many: 68 + (-10) = 58 -> 60.
     assert sum(r["minutes"] for r in round_day(_rows(40, 28), 15, "nearest", carry=-10)) == 60
+
+
+def test_a_reply_and_a_prompt_at_the_same_instant():
+    """The next prompt sent the moment a reply finishes: the reply counts first, whatever order
+    the events arrive in (a database needn't return equal times in any order)."""
+    from datetime import UTC, datetime, timedelta
+
+    from ledger import rules
+
+    t = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
+    key = (1, None)
+    hour = timedelta(hours=1)
+    in_order = [
+        (t, "prompt", key),
+        (t + hour, "stop", key),
+        (t + hour, "prompt", key),
+        (t + 2 * hour, "stop", key),
+    ]
+    swapped = [in_order[0], in_order[2], in_order[1], in_order[3]]
+    for events in (in_order, swapped):
+        blocks = rules.time_blocks(events, t - hour, t + 5 * hour)
+        assert sum(b.minutes for b in blocks) == 120, events

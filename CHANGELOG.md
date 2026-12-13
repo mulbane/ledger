@@ -4,6 +4,9 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- A prompt sent the instant a reply finished could lose both turns' time, depending on the order
+  the database returned them in; the reply now always counts first.
+
 ## 0.2.0
 
 **Upgrading from 0.1:** back up first; the database is upgraded on start (migrations 0003 to
