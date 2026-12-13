@@ -35,6 +35,8 @@ HOOK = (
 # finished reply (Stop). It sends the session's folder, branch and id in the background and
 # always exits 0, so it can never hold a session up.
 input=$(cat)
+# An automated session (e.g. one that writes the morning standup) isn't your work time.
+if [ -n "${LEDGER_NO_ACTIVITY:-}" ]; then exit 0; fi
 ( LEDGER_HOOK_INPUT="$input" python3 - <<'PY' >/dev/null 2>&1 &
 import json, os, subprocess, urllib.request
 """

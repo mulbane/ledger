@@ -102,6 +102,13 @@ you add the project, or add the folder to one, that time moves to it by itself.
 
 Starting out, or after time away? See [starting with your history](backfill.md).
 
+## Automated sessions
+
+A session started by a schedule or a script (say, one that writes the morning standup) isn't
+your work time. Run it with `LEDGER_NO_ACTIVITY=1` in its environment and the hooks record
+nothing; run it without saving its transcript (`claude -p --no-session-persistence`) so the
+importer never finds it either.
+
 ## When Ledger isn't running
 
 Your sessions carry on as normal; nothing waits for Ledger. While it's off:

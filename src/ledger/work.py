@@ -268,30 +268,47 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
             "blocked": [],
             "next_steps": {p.name: p.next_step for p in mine if p.next_step},
         }
-    day = rows[-1].created_at.astimezone(tz).date()
-    day_start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
-    day_end = day_start + timedelta(days=1)
-    before: dict[tuple, str] = {}
-    moved: dict[tuple, dict] = {}
     names = {p.id: p.name for p in mine}
-    for h in rows:
-        k = (h.project_id, h.tracker_id)
-        if h.created_at < day_start:
-            before[k] = h.state
-        elif h.created_at < day_end:
-            m = moved.setdefault(
-                k,
-                {
-                    "tracker_id": h.tracker_id,
-                    "project": names[h.project_id],
-                    "from": before.get(k),
-                    "states": [],
-                },
-            )
-            if not m["states"] or m["states"][-1] != h.state:
-                m["states"].append(h.state)
-            if h.update_line:
-                m["update"] = h.update_line
+
+    def moves_on(day: date) -> list[dict]:
+        """What really moved that day: a ticket whose state at the end of the day differs from
+        the start (a handoff that only re-records the same state isn't a move)."""
+        start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
+        end = start + timedelta(days=1)
+        before: dict[tuple, str] = {}
+        moved: dict[tuple, dict] = {}
+        for h in rows:
+            k = (h.project_id, h.tracker_id)
+            if h.created_at < start:
+                before[k] = h.state
+            elif h.created_at < end:
+                m = moved.setdefault(
+                    k,
+                    {
+                        "tracker_id": h.tracker_id,
+                        "project": names[h.project_id],
+                        "from": before.get(k),
+                        "states": [],
+                    },
+                )
+                if not m["states"] or m["states"][-1] != h.state:
+                    m["states"].append(h.state)
+                if h.update_line:
+                    m["update"] = h.update_line
+        return [
+            {**m, "to": m["states"][-1]}
+            for m in moved.values()
+            if m["states"][-1] != m["from"] and set(m["states"]) != {"todo"}
+        ]
+
+    # The day a standup covers: the latest day before today when something really changed.
+    days = sorted({h.created_at.astimezone(tz).date() for h in rows}, reverse=True)
+    day, real = days[0], []
+    for candidate in days:
+        found = moves_on(candidate)
+        if found:
+            day, real = candidate, found
+            break
     lines = latest_lines(db, ids)
     now, blocked = [], []
     for p in mine:
@@ -312,10 +329,9 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
         "unposted_decisions": unposted(db, ids),
         "open_questions": open_questions(db, ids),
         "wins_this_week": wins(db, ids),
-        # A ticket only put on the list ("todo") hasn't moved.
-        "moved": [
-            {**m, "to": m["states"][-1]} for m in moved.values() if set(m["states"]) != {"todo"}
-        ],
+        # Real moves only: not a ticket only put on the list ("todo"), nor one re-recorded in
+        # the state it was already in.
+        "moved": real,
         "now": now,
         "blocked": blocked,
         "next_steps": {p.name: p.next_step for p in mine if p.next_step},
@@ -674,8 +690,20 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
         return lines.get((pid.get(project), tid), {})
 
     def sentence(text: str) -> str:
+        """The first clause of a session's sentence, short enough to say: the draft is a
+        fallback for days no session wrote the standup."""
         text = text.strip()
-        return text if text.endswith((".", "!", "?")) else text + "."
+        for sep in ("; ", ". ", ": ", " — "):
+            cut = text.find(sep)
+            if cut > 20:
+                text = text[:cut]
+                break
+        if len(text) > 110:
+            text = text[:110].rsplit(" ", 1)[0]
+        text = text.rstrip(" ,;:.")
+        return text + "."
+
+    blocked_keys = {(t["project"], t["tracker_id"]) for t in tix if t["state"] == "blocked"}
 
     # What sessions said happened (one plain sentence per change) is the standup; Ledger's own
     # wording (states, rough time) is only a fallback where no session said anything.
@@ -690,6 +718,8 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     if facts["day"]:
         spent = timetrack.day(db, name, date.fromisoformat(facts["day"]))["totals"]
         for (project, tid), minutes in [x for x in spent if x[0][1]][: s.standup_yesterday]:
+            if (project, tid) in blocked_keys:
+                continue  # said under Blockers
             m = moved.get((project, tid))
             covered.add((project, tid))
             who = say({"tracker_id": tid, "project": project}, by, said)
@@ -702,14 +732,19 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
                 yesterday.append(f"{who}: {about(minutes)}{change}.")
     for m in facts["moved"]:  # moved with an update but no time in a session
         k = (m["project"], m["tracker_id"])
-        if k not in covered and m.get("update") and m["to"] not in ("done", "in review"):
+        if (
+            k not in covered
+            and k not in blocked_keys
+            and m.get("update")
+            and m["to"] not in ("done", "in review")
+        ):
             yesterday.append(f"{say(m, by, said)}: {sentence(m['update'])}")
     yesterday = yesterday[: s.standup_yesterday]
     if not yesterday:
         yesterday = [
             f"{say(m, by, said)}: {SPOKEN.get(m['to'], m['to'])}."
             for m in facts["moved"]
-            if m["to"] not in ("done", "in review")
+            if m["to"] not in ("done", "in review", "blocked")
         ][: s.standup_yesterday]
     if not yesterday and not wins_ and facts.get("previous_notes"):
         yesterday = [facts["previous_notes"]["today"]]

@@ -507,3 +507,27 @@ def test_each_client_has_its_own_time_tracker(s, board):
     assert "Harvest" in shown and "billing-api = Billing platform" in shown
     r = CliRunner().invoke(cli, ["client", "tracker", "Acme Robotics", "--name", "Jira Tempo"])
     assert r.exit_code == 0 and "Jira Tempo" in r.output
+
+
+def test_an_automated_session_can_switch_the_activity_hook_off(tmp_path):
+    """LEDGER_NO_ACTIVITY=1 (e.g. a scheduled session writing the standup): the hooks send
+    nothing, and Codex's Stop hook still answers with JSON."""
+    import json
+    import subprocess
+
+    from ledger.sources import claude_code, codex
+
+    for name, module in (("claude", claude_code), ("codex", codex)):
+        hook = tmp_path / f"{name}.sh"
+        hook.write_text(module.hook_script())
+        hook.chmod(0o755)
+        for event, want in (("UserPromptSubmit", ""), ("Stop", "{}" if name == "codex" else "")):
+            r = subprocess.run(
+                [str(hook)],
+                input=json.dumps({"hook_event_name": event, "cwd": "/x", "session_id": "s"}),
+                capture_output=True,
+                text=True,
+                timeout=10,
+                env={"PATH": "/usr/bin:/bin", "LEDGER_NO_ACTIVITY": "1"},
+            )
+            assert r.returncode == 0 and r.stdout.strip() == want, (name, event, r.stdout)

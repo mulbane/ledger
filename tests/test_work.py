@@ -381,9 +381,9 @@ def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
         d = t["draft"]
         assert t["state"] == "draft" and d["covers"] == friday.isoformat(), "Monday covers Friday"
         assert d["wins"] == "ABC-1, Webhook retries: done."
-        assert d["yesterday"] == "ABC-2: in progress.\nABC-3, Invoice rounding: blocked."
+        assert d["yesterday"] == "ABC-2: in progress.", "a blocked ticket is said under Blockers"
         assert d["today"] == "ABC-2: keep going."
-        assert d["blockers"] == "ABC-3 is blocked.", "its title was already said"
+        assert d["blockers"] == "ABC-3, Invoice rounding is blocked."
         assert sum(len(x.split()) for x in d.values()) <= 60, "short enough to say"
     with session() as db:  # past the cutoff on a standup day: saved as the day's notes, once
         t = work.todays_notes(db, "acme robotics", now=at(monday, 10, 31))
@@ -461,7 +461,7 @@ def test_the_same_ticket_id_in_two_projects_stays_two_rows():
     ]
 
 
-def test_the_standup_says_what_happened_not_ticket_states(s):
+def test_the_standup_says_what_happened_not_ticket_states(s, monkeypatch):
     """Sessions say what changed in one sentence, and each ticket's real next step: the draft
     is made of those, not 'sent to review' or 'follow up on the review'."""
     from datetime import UTC, datetime, timedelta
@@ -509,7 +509,7 @@ def test_the_standup_says_what_happened_not_ticket_states(s):
             next_step="Add the retry for partial failures",
         )
         d = work.draft(db, "Acme Robotics", today)
-    assert "Webhooks now retry three times with backoff; the PR is up." in d["wins"]
+    assert "Webhooks now retry three times with backoff." in d["wins"], "its first clause"
     assert "Merge once the payments team approves." in d["today"] or (
         "Add the retry for partial failures." in d["today"]
     )
@@ -518,7 +518,7 @@ def test_the_standup_says_what_happened_not_ticket_states(s):
     for canned in ("follow up on the review", "keep going", "is blocked"):
         assert canned not in (d["today"] + d["blockers"]), canned
     with session() as db:
-        s.free_text_allowed = ["standup_notes"]
+        monkeypatch.setattr(s, "free_text_allowed", ["standup_notes"])
         try:
             work.record(
                 db, "billing-api", tracker_id="ACME-4", state="started", source="mcp", update="x"
@@ -527,3 +527,80 @@ def test_the_standup_says_what_happened_not_ticket_states(s):
         except service.WriteRefused:
             pass
     _ = UTC
+
+
+def test_restating_a_ticket_is_not_a_move_and_the_fallback_draft_stays_short(s):
+    """A session re-recording tickets in the state they're already in (e.g. adding updates on a
+    Sunday) doesn't make that a standup day full of wins; each line is one short clause; a
+    blocked ticket is said once, under Blockers."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from ledger import service, work
+    from ledger.db import session
+
+    tz = ZoneInfo(s.timezone)
+    today = datetime.now(tz).date()
+    friday = today - timedelta(days=3)
+    t = datetime.combine(friday, datetime.min.time(), tzinfo=tz).replace(hour=11)
+    long = (
+        "Webhooks now retry three times with backoff and the dead-letter queue keeps what "
+        "still fails; the PR is up and the payments team is reviewing it this afternoon"
+    )
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="started",
+            source="mcp",
+            title="Retry webhooks",
+            at=(t - timedelta(days=1)).isoformat(),
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="in review",
+            source="mcp",
+            at=t.isoformat(),
+            update=long,
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-2",
+            state="blocked",
+            source="mcp",
+            title="Invoice rounding",
+            at=t.isoformat(),
+            update="Waiting on finance to pick the rounding rule",
+        )
+        # Yesterday a session re-recorded both, unchanged, with fresh updates.
+        y = (datetime.now(tz) - timedelta(days=1)).replace(hour=12)
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-1",
+            state="in review",
+            source="mcp",
+            at=y.isoformat(),
+            update="Still in review",
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ACME-2",
+            state="blocked",
+            source="mcp",
+            at=y.isoformat(),
+            update="Still waiting on finance",
+        )
+        facts = work.standup(db, "Acme Robotics", today)
+        d = work.draft(db, "Acme Robotics", today)
+    assert facts["day"] == friday.isoformat(), "the last day something really changed"
+    assert [m["tracker_id"] for m in facts["moved"]] == ["ACME-1", "ACME-2"]
+    assert "Webhooks now retry three times with backoff" in d["wins"]
+    assert len(d["wins"].splitlines()[0]) < 160, d["wins"]
+    assert "ACME-2" not in d["yesterday"] and "ACME-2" in d["blockers"]
