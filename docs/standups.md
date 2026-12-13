@@ -17,11 +17,21 @@ standup": it calls `standup`, writes it up with the tracker's titles, and saves 
 `save_standup` once you approve it. Past notes are on the Standups page, and each new standup
 starts from the last one's Today.
 
-## Standup days per client
+## Standup cadence per client
 
-A client can have its own standup days, say a weekly meeting on Mondays, or none at all: on its
-Projects page ("place and standups") or with `ledger client standup NAME --days mon` (`--days none`,
-or `--default` for the instance's `standup_weekdays`).
+A client can have its own standup cadence: every weekday, a weekly meeting on Mondays, every
+other Thursday, or none at all. Set it on its Projects page ("place and standups") or with:
+
+```sh
+ledger client standup NAME --days mon                                   # every Monday
+ledger client standup NAME --days thu --every 2 --start 2026-01-08      # every other Thursday
+ledger client standup NAME --days none                                  # no standup
+ledger client standup NAME --default                                    # standup_weekdays
+```
+
+A daily standup covers the last working day; a weekly or every-other-week one covers everything
+since the last meeting ("Since Mon Jan 5"). A client with its own standup days gets a standup card
+even if it doesn't work in tickets.
 
 ## Clients inside clients
 

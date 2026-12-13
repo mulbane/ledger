@@ -7,6 +7,9 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 - Sub-clients: a client can be part of another, keeping its own views while its time also counts in
   the other's, with a subtotal per client (`ledger client parent`). Standup days per client
   (`ledger client standup`), with `standup_weekdays` as the default.
+- Standup cadence: every week or every other week; a weekly or fortnightly standup covers
+  everything since the last meeting; a client with its own standup days gets a standup card even
+  without tickets.
 - Time spent on each project over its whole life, month by month, as a page, `ledger spent` and a
   CSV; work from before tracking began can be estimated from commit history (`ledger estimate
   git`), kept apart and always marked as an estimate. Optional `history_url` links each project

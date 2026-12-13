@@ -270,11 +270,11 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
         }
     names = {p.id: p.name for p in mine}
 
-    def moves_on(day: date) -> list[dict]:
-        """What really moved that day: a ticket whose state at the end of the day differs from
-        the start (a handoff that only re-records the same state isn't a move)."""
+    def moves_on(day: date, until: date | None = None) -> list[dict]:
+        """What really moved from `day` up to `until` (the next day by default): a ticket whose
+        state at the end differs from the start (re-recording the same state isn't a move)."""
         start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
-        end = start + timedelta(days=1)
+        end = datetime.combine(until or day + timedelta(days=1), datetime.min.time(), tzinfo=tz)
         before: dict[tuple, str] = {}
         moved: dict[tuple, dict] = {}
         for h in rows:
@@ -301,14 +301,19 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
             if m["states"][-1] != m["from"] and set(m["states"]) != {"todo"}
         ]
 
-    # The day a standup covers: the latest day before today when something really changed.
-    days = sorted({h.created_at.astimezone(tz).date() for h in rows}, reverse=True)
-    day, real = days[0], []
-    for candidate in days:
-        found = moves_on(candidate)
-        if found:
-            day, real = candidate, found
-            break
+    # What a standup covers: for a daily one, the latest day before today when something really
+    # changed; for a weekly or fortnightly one, everything since the last meeting.
+    last = None if daily(db, mine[0].client or "") else previous_standup(db, mine[0].client, today)
+    if last:
+        day, until, real = last, today, moves_on(last, today)
+    else:
+        days = sorted({h.created_at.astimezone(tz).date() for h in rows}, reverse=True)
+        day, until, real = days[0], days[0] + timedelta(days=1), []
+        for candidate in days:
+            found = moves_on(candidate)
+            if found:
+                day, until, real = candidate, candidate + timedelta(days=1), found
+                break
     lines = latest_lines(db, ids)
     now, blocked = [], []
     for p in mine:
@@ -325,6 +330,7 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
     return {
         "client": mine[0].client,
         "day": day.isoformat(),
+        "until": until.isoformat(),  # the covered span ends before this day
         "previous_notes": prev,
         "unposted_decisions": unposted(db, ids),
         "open_questions": open_questions(db, ids),
@@ -716,7 +722,14 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     yesterday: list[str] = []
     covered: set = set()
     if facts["day"]:
-        spent = timetrack.day(db, name, date.fromisoformat(facts["day"]))["totals"]
+        totals: dict = {}
+        d = date.fromisoformat(facts["day"])
+        end = date.fromisoformat(facts.get("until") or (d + timedelta(days=1)).isoformat())
+        while d < end:
+            for k, m in timetrack.day(db, name, d)["totals"]:
+                totals[k] = totals.get(k, 0) + m
+            d += timedelta(days=1)
+        spent = sorted(totals.items(), key=lambda kv: -kv[1])
         for (project, tid), minutes in [x for x in spent if x[0][1]][: s.standup_yesterday]:
             if (project, tid) in blocked_keys:
                 continue  # said under Blockers
@@ -771,6 +784,7 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     return {
         "day": today.isoformat(),
         "covers": facts["day"],
+        "since": _since(facts),
         "wins": "\n".join(wins_),
         "yesterday": "\n".join(yesterday),
         "today": "\n".join(today_lines),
@@ -787,10 +801,42 @@ def cutoff(today: date) -> datetime:
 def is_standup_day(day: date, db: Session | None = None, client: str | None = None) -> bool:
     """Whether `client` has a standup on `day` (the instance's days without a client)."""
     if db is not None and client:
-        from .service import standup_weekdays
+        from .service import standup_schedule
 
-        return day.weekday() in standup_weekdays(db, client)
+        return _meets(standup_schedule(db, client), day)
     return day.weekday() in settings().weekday_numbers()
+
+
+def _meets(schedule: dict, day: date) -> bool:
+    if day.weekday() not in schedule["days"]:
+        return False
+    if schedule["every"] == 1 or not schedule["start"]:
+        return True
+    first = schedule["start"] - timedelta(days=schedule["start"].weekday())
+    return ((day - timedelta(days=day.weekday()) - first).days // 7) % schedule["every"] == 0
+
+
+def previous_standup(db: Session, client: str, today: date) -> date | None:
+    """The client's last standup day before `today` (within ten weeks), if it has any."""
+    from .service import standup_schedule
+
+    sched = standup_schedule(db, client)
+    if not sched["days"]:
+        return None
+    for back in range(1, 71):
+        d = today - timedelta(days=back)
+        if _meets(sched, d):
+            return d
+    return None
+
+
+def daily(db: Session, client: str) -> bool:
+    """A standup most working days: it covers the last working day, not a span since the last
+    meeting."""
+    from .service import standup_schedule
+
+    sched = standup_schedule(db, client)
+    return sched["every"] == 1 and len(sched["days"]) >= 4
 
 
 def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
@@ -848,3 +894,11 @@ def ticket_prefixes(db: Session, ids: list[int]) -> set[str]:
 def uses_tickets(db: Session, ids: list[int]) -> bool:
     """Whether a client works in tickets at all: its standups and ticket views depend on it."""
     return bool(ticket_prefixes(db, ids))
+
+
+def _since(facts: dict) -> str:
+    """How the "Yesterday" part is headed: "Yesterday" for one day, else "Since Mon Dec 7"."""
+    if not facts.get("day") or not facts.get("until"):
+        return "Yesterday"
+    a, b = date.fromisoformat(facts["day"]), date.fromisoformat(facts["until"])
+    return "Yesterday" if (b - a).days <= 1 else f"Since {a.strftime('%a %b %-d')}"

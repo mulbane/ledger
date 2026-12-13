@@ -78,3 +78,41 @@ def test_standup_days_per_client(s, board):
     with session() as db:
         assert not work.is_standup_day(tuesday, db, "Acme Robotics"), "no days ticked: none"
     assert "place and standups" in board.get("/projects?client=Globex+Labs").text
+
+
+def test_every_other_week_and_the_span_it_covers(s, board):
+    """A fortnightly Monday standup: on the right Mondays only, covering everything since the
+    last meeting, with a card even for a client without tickets."""
+    from ledger import work as w
+
+    with session() as db:
+        service.add_project(db, "labs-app", client="Globex Labs", dirs=["labs-app"])
+        service.set_standup_days(
+            db, "Globex Labs", ["mon"], source="test", every=2, start=date(2026, 11, 30)
+        )
+        assert w.is_standup_day(date(2026, 12, 14), db, "Globex Labs")
+        assert not w.is_standup_day(date(2026, 12, 7), db, "Globex Labs")
+        assert w.previous_standup(db, "Globex Labs", date(2026, 12, 14)) == date(2026, 11, 30)
+        with pytest.raises(service.WriteRefused):
+            service.set_standup_days(db, "Globex Labs", ["mon"], source="test", every=2)
+        w.record(
+            db,
+            "labs-app",
+            tracker_id="LAB-1",
+            state="started",
+            source="mcp",
+            at="2026-12-02T15:00:00+00:00",
+        )
+        w.record(
+            db,
+            "labs-app",
+            tracker_id="LAB-1",
+            state="done",
+            source="mcp",
+            at="2026-12-09T15:00:00+00:00",
+            update="Shipped the signup flow",
+        )
+        facts = w.standup(db, "Globex Labs", date(2026, 12, 14))
+        assert (facts["day"], facts["until"]) == ("2026-11-30", "2026-12-14")
+        assert [m["tracker_id"] for m in facts["moved"]] == ["LAB-1"]
+        assert w.draft(db, "Globex Labs", date(2026, 12, 14))["since"] == "Since Mon Nov 30"

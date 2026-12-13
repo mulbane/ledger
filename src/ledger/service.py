@@ -217,18 +217,44 @@ def set_parent(db: Session, client: str, parent: str | None, *, source: str) -> 
     return name
 
 
-def standup_weekdays(db: Session, client: str | None) -> set[int]:
-    """The days a client has a standup (0 is Monday): its own, else `standup_weekdays`."""
+def standup_schedule(db: Session, client: str | None) -> dict:
+    """A client's standup cadence: {"days": weekday numbers (0 is Monday), "every": 1 for every
+    week or 2 for every other week, "start": the first meeting a two-week cadence counts from,
+    "own": whether it was set for this client (else `standup_weekdays`, every week)}."""
+    from datetime import date
+
     from .config import settings
 
-    days = _meta_json(db, STANDUP_DAYS_KEY).get((client or "").lower())
-    if days is None:
-        return settings().weekday_numbers()
-    return {WEEKDAYS.index(d) for d in days}
+    raw = _meta_json(db, STANDUP_DAYS_KEY).get((client or "").lower())
+    if raw is None:
+        return {"days": settings().weekday_numbers(), "every": 1, "start": None, "own": False}
+    if isinstance(raw, list):  # the first form: days only
+        raw = {"days": raw}
+    start = raw.get("start")
+    return {
+        "days": {WEEKDAYS.index(d) for d in raw.get("days", [])},
+        "every": int(raw.get("every") or 1),
+        "start": date.fromisoformat(start) if start else None,
+        "own": True,
+    }
 
 
-def set_standup_days(db: Session, client: str, days: list[str] | None, *, source: str) -> str:
-    """A client's standup days (["mon"], or [] for none), or None for the instance default."""
+def standup_weekdays(db: Session, client: str | None) -> set[int]:
+    """The weekdays a client has a standup on (0 is Monday)."""
+    return standup_schedule(db, client)["days"]
+
+
+def set_standup_days(
+    db: Session,
+    client: str,
+    days: list[str] | None,
+    *,
+    source: str,
+    every: int = 1,
+    start=None,
+) -> str:
+    """A client's standup days (["mon"], or [] for none), every week or every other week
+    (`every`=2, counted from the meeting on `start`), or None for the instance default."""
     name = _spelled(db, client)
     table = _meta_json(db, STANDUP_DAYS_KEY)
     if days is None:
@@ -241,10 +267,20 @@ def set_standup_days(db: Session, client: str, days: list[str] | None, *, source
                 raise WriteRefused(f"Not a weekday: {d!r}. Use mon, tue, … sun.")
             if d not in clean:
                 clean.append(d)
-        table[name.lower()] = sorted(clean, key=WEEKDAYS.index)
+        if every not in (1, 2):
+            raise WriteRefused("Standups are every week (1) or every other week (2).")
+        entry: dict = {"days": sorted(clean, key=WEEKDAYS.index), "every": every}
+        if every == 2:
+            if start is None:
+                raise WriteRefused("Every other week needs the date of one meeting to count from.")
+            if WEEKDAYS[start.weekday()] not in clean:
+                raise WriteRefused(f"{start} isn't one of the standup days.")
+            entry["start"] = start.isoformat()
+        table[name.lower()] = entry
     check_cap(db)
     _set_meta_json(db, STANDUP_DAYS_KEY, table)
-    log(db, source, "standup days", None, f"{name}: {days if days is not None else 'default'}")
+    detail = "default" if days is None else f"{days} every {every} week(s)"
+    log(db, source, "standup days", None, f"{name}: {detail}")
     db.commit()
     return name
 

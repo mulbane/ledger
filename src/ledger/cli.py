@@ -285,8 +285,13 @@ def client_standup(
     name: str,
     days: str = typer.Option("", help='e.g. "mon" or "mon,wed,fri"; "none" for no standup'),
     default: bool = typer.Option(False, "--default", help="Back to the instance's days"),
+    every: int = typer.Option(1, help="1: every week; 2: every other week"),
+    start: str = typer.Option("", help="Every other week: the date of one meeting, YYYY-MM-DD"),
 ):
-    """A client's standup days, when they differ from `standup_weekdays`."""
+    """A client's standup cadence, when it differs from `standup_weekdays`: which days, every
+    week or every other week (counted from one meeting's date)."""
+    from datetime import date as _date
+
     from . import service
     from .db import session
 
@@ -295,10 +300,19 @@ def client_standup(
     chosen = None if default else ([] if days.strip().lower() == "none" else days.split(","))
     try:
         with session() as db:
-            done = service.set_standup_days(db, name, chosen, source="cli")
+            done = service.set_standup_days(
+                db,
+                name,
+                chosen,
+                source="cli",
+                every=every,
+                start=_date.fromisoformat(start) if start else None,
+            )
     except service.WriteRefused as e:
         _fail(str(e))
     said = "the default days" if chosen is None else (", ".join(chosen) or "no standup")
+    if chosen and every == 2:
+        said += f", every other week from {start}"
     typer.echo(f"{done}: {said}.")
 
 

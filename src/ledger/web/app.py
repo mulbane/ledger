@@ -311,9 +311,17 @@ def home(request: Request, day: str | None = None):
                 "today_minutes": v["minutes"],
                 "by_client": v["by_client"],
                 "focus": focus,
-                # A client that doesn't work in tickets has no standup here.
+                # A standup card for a client that works in tickets, has notes, or has standup
+                # days of its own (a weekly meeting, say).
                 "todays": todays
-                if (work.uses_tickets(db, ids) or (todays or {}).get("notes"))
+                if (
+                    work.uses_tickets(db, ids)
+                    or (todays or {}).get("notes")
+                    or (
+                        service.standup_schedule(db, chosen)["own"]
+                        and service.standup_weekdays(db, chosen)
+                    )
+                )
                 else None,
                 "notes": todays.get("notes") if todays else None,
                 "standup_open": before,
@@ -448,6 +456,7 @@ def projects_page(request: Request, note: str = ""):
             parent=service.parent_of(db, chosen),
             subs=service.sub_clients(db, chosen),
             standup_days=sorted(service.standup_weekdays(db, chosen)),
+            schedule=service.standup_schedule(db, chosen),
             weekdays=service.WEEKDAYS,
             client_projects=[p.name for p in timetrack.mine(db, chosen)] if chosen else [],
             export_start=(date.today() - timedelta(days=365)).isoformat(),
@@ -505,7 +514,12 @@ async def client_setup(request: Request):
                 service.set_standup_days(db, name, None, source="board")
             elif f.get("standup") == "set":
                 days = [d for d in service.WEEKDAYS if f.get(f"day_{d}")]
-                service.set_standup_days(db, name, days, source="board")
+                every = 2 if f.get("every") == "2" else 1
+                try:
+                    start = date.fromisoformat(f["start"]) if f.get("start") else None
+                except ValueError:
+                    raise service.WriteRefused("The start date reads YYYY-MM-DD.") from None
+                service.set_standup_days(db, name, days, source="board", every=every, start=start)
         note = "Saved."
     except service.WriteRefused as e:
         note = str(e)

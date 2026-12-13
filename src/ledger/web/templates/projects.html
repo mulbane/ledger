@@ -34,7 +34,7 @@
   </form></details>
 </section>{% endif %}
 {% if client and client != ALL and rows %}<section class="card">
-  <details><summary><strong>{{ client }}'s place and standups</strong> <span class="why">{% if parent %}part of {{ parent }}{% elif subs %}includes {{ subs|join(", ") }}{% else %}on its own{% endif %} · {% if standup_days %}standup {% for i in standup_days %}{{ weekdays[i] }}{{ ", " if not loop.last }}{% endfor %}{% else %}no standup{% endif %}</span></summary>
+  <details><summary><strong>{{ client }}'s place and standups</strong> <span class="why">{% if parent %}part of {{ parent }}{% elif subs %}includes {{ subs|join(", ") }}{% else %}on its own{% endif %} · {% if standup_days %}standup {% for i in standup_days %}{{ weekdays[i] }}{{ ", " if not loop.last }}{% endfor %}{% if schedule.every == 2 %}, every other week{% endif %}{% else %}no standup{% endif %}</span></summary>
   <form method="post" action="/clients/setup" class="stack" style="margin-top:10px">
     <input type="hidden" name="client" value="{{ client }}">
     {% if not subs %}<label for="c-parent">Part of</label>
@@ -43,6 +43,10 @@
     <input type="hidden" name="standup" value="set">
     <span>Standup days</span>
     <span>{% for d in weekdays %}<label style="margin-right:10px"><input type="checkbox" name="day_{{ d }}" {{ "checked" if loop.index0 in standup_days }}> {{ d }}</label>{% endfor %}</span>
+    <label for="c-every">How often</label>
+    <select id="c-every" name="every"><option value="1">every week</option><option value="2" {{ "selected" if schedule.every == 2 }}>every other week</option></select>
+    <label for="c-start">Every other week: the date of one meeting</label>
+    <input id="c-start" name="start" type="date" value="{{ schedule.start.isoformat() if schedule.start else '' }}">
     <button type="submit">Save</button>
   </form></details>
 </section>
