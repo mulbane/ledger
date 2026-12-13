@@ -272,7 +272,7 @@ def test_demo_walkthrough_fixes(board):
         db.flush()
         work.answer_question(db, q.id, answer="The customer's currency", source="board")
     day = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
-    assert day.count("<span>Total</span><span>1h 30m</span>") == 2, "list and totals"
+    assert day.count("<span>Total</span><span>1h 30m</span>") == 3, "to enter, list and totals"
     assert "Team sync" in day and "No ticket" not in day
     assert 'class="small"' in day and 'class="quiet">Correct' not in day
     week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
@@ -595,3 +595,45 @@ def test_settings_open_where_they_are_used(board):
     )
     assert r.headers["location"].startswith("/projects?"), "only paths on this site"
     assert 'id="dlg-project"' in board.get("/projects/billing-api").text
+
+
+def test_sweep_fixes(board):
+    """From the UI sweep: a sub-client sits under its parent in the chips; a client without
+    tickets gets its projects' next steps on Today; a day copied from the tracker says the
+    tracker's total first."""
+    from datetime import timedelta
+
+    from ledger import timetrack, tracker
+
+    with session() as db:
+        service.add_project(db, "site", client="Initech", dirs=["site"], next_step="Write the copy")
+        service.add_project(db, "labs-app", client="Initech Labs", dirs=["labs-app"])
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        service.set_parent(db, "Initech Labs", "Initech", source="test")
+        tracker.save(db, "Acme Robotics", name="Harvest")
+        db.commit()
+        d = timetrack.datetime.now().date() - timedelta(days=2)
+        t = timetrack.datetime.combine(d, timetrack.datetime.min.time()).astimezone()
+        timetrack.mark_entered(
+            db,
+            "Acme Robotics",
+            d,
+            source="test",
+            entries=[
+                {
+                    "start": t.replace(hour=9).isoformat(),
+                    "end": t.replace(hour=10).isoformat(),
+                    "project": "API",
+                    "description": "Planning",
+                }
+            ],
+        )
+        db.commit()
+    page = board.get("/?client=Initech").text
+    chips = page[
+        page.index('class="clients"') : page.index("</div>", page.index('class="clients"'))
+    ]
+    assert chips.index(">Initech<") < chips.index("Initech Labs") and "↳" in chips
+    assert "Write the copy" in page and 'href="/projects/site"' in page
+    day = board.get(f"/time/{d}?client=Acme+Robotics").text
+    assert "1h 00m in Harvest</strong>" in day and "Ledger's record by ticket" in day

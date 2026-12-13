@@ -22,7 +22,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
 {% block header %}
 <div class="head">{% include "_client_switch.html" %}
   <h1>{{ v.day.strftime("%A, %B %-d") }}</h1>
-  <p class="sub"><a href="/time/{{ prev }}?client={{ client|urlencode }}">← {{ prev.strftime("%a") }}</a> · {{ hm(v.minutes) }} billable{% if v.round_minutes %}, {{ v.round_minutes }}-minute steps{% if v.round_mode and v.round_mode != "each" %} rounded {{ "fairly" if v.round_mode == "nearest" else v.round_mode }}{% endif %}{% endif %} ({{ hm(v.exact_minutes) }} exact) · <a href="/time-week?of={{ v.day }}&client={{ client|urlencode }}"><strong>Week view</strong></a> · <a href="/time/{{ next }}?client={{ client|urlencode }}">{{ next.strftime("%a") }} →</a>{% if setup %} · <a href="#" data-dialog="dlg-tracker">⚙ {{ setup.tracker.name or "time tracker" }}</a>{% endif %}</p>
+  <p class="sub"><a href="/time/{{ prev }}?client={{ client|urlencode }}">← {{ prev.strftime("%a") }}</a> · {% if v.entered and v.entered.entries and not v.entered.changed %}<strong>{{ hm(v.entered.minutes) }} in {{ v.tracker.name if v.tracker and v.tracker.name else "the tracker" }}</strong> · Ledger's record {% endif %}{{ hm(v.minutes) }} billable{% if v.round_minutes %}, {{ v.round_minutes }}-minute steps{% if v.round_mode and v.round_mode != "each" %} rounded {{ "fairly" if v.round_mode == "nearest" else v.round_mode }}{% endif %}{% endif %} ({{ hm(v.exact_minutes) }} exact) · <a href="/time-week?of={{ v.day }}&client={{ client|urlencode }}"><strong>Week view</strong></a> · <a href="/time/{{ next }}?client={{ client|urlencode }}">{{ next.strftime("%a") }} →</a></p>
 </div>
 {% endblock %}
 {% block body %}
@@ -39,20 +39,6 @@ function correct(d) {  // values arrive as data attributes: any name is safe
     <span><form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="yes"><button type="submit" class="primary">Keep</button></form>
       <form method="post" action="/time/entries/{{ p.id }}/keep" style="display:inline"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="keep" value="no"><button type="submit" class="quiet">Drop</button></form></span>
   </div>{% endfor %}
-</section>{% endif %}
-{% if enter %}<section class="card" id="enter">
-  <div class="section-title"><h2>Enter in {{ enter.tracker.name }}</h2><span class="why">{% if v.entered and v.entered.changed %}changed since it was entered{% else %}not entered yet{% endif %}{% if enter.tracker.where %} · {{ enter.tracker.where }}{% endif %}</span></div>
-  <pre id="enter-rows" class="enter-rows">{% for r in enter.rows %}{{ r.start }}–{{ r.end }}  {{ r.tracker_project }}  {{ r.description }}  {{ hm(r.minutes) }}
-{% endfor %}Total  {{ enter.total }}</pre>
-  <div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-    <button type="button" data-copy="enter-rows">Copy</button>
-    <form method="post" action="/time/{{ v.day }}/entered" style="display:inline-flex;gap:8px;align-items:center">
-      <input type="hidden" name="client" value="{{ client }}">
-      {% if enter.open %}<label class="why"><input type="checkbox" name="as_is"> enter it as it is ({% for k, n in enter.open.items() %}{{ n }} {{ k.replace("_", " ") }}{{ ", " if not loop.last }}{% endfor %} left)</label>{% endif %}
-      <button type="submit" class="primary">Mark as entered</button>
-    </form>
-  </div>
-  {% if enter.tracker.entry != "session" %}<p class="why" style="margin-top:10px">Tip: a coding session can enter this for you, through the browser (e.g. Claude in Chrome) or {{ enter.tracker.name }}'s API, and check the total there. <a href="https://github.com/mulbane/ledger/blob/main/docs/standups.md#entering-time-into-your-time-tracker" rel="noopener">How</a></p>{% endif %}
 </section>{% endif %}
 {% set copy = v.entered.entries if v.entered else [] %}
 {% if copy %}<section class="card">
@@ -74,6 +60,23 @@ function correct(d) {  // values arrive as data attributes: any name is safe
     <span><form method="post" action="/time/{{ v.day }}/possible" style="display:inline-flex;gap:6px"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="id" value="{{ p.id }}"><input name="tracker_id" placeholder="{{ p.tracker_id or 'ticket' }}" size="8" aria-label="Ticket"><button type="submit" name="action" value="keep" class="primary">Keep</button><button type="submit" name="action" value="drop" class="small">Drop</button></form></span>
   </div>{% endfor %}
 </section>{% endif %}
+{% if enter %}<section class="card" id="enter">
+  <div class="section-title"><h2>Enter in {{ enter.tracker.name }}</h2><span class="why">{% if v.entered and v.entered.changed %}changed since it was entered{% else %}not entered yet{% endif %}{% if enter.tracker.where %} · {{ enter.tracker.where }}{% endif %}</span></div>
+  {% for r in enter.rows %}<div class="time-row"><span class="when">{{ r.start }}–{{ r.end }}</span><span>{{ r.description }}<br><span class="kind">{{ r.tracker_project }}</span></span><span class="dur">{{ hm(r.minutes) }}</span><span></span></div>{% endfor %}
+  <div class="total"><span>Total</span><span>{{ enter.total }}</span></div>
+  <pre id="enter-rows" hidden>{% for r in enter.rows %}{{ r.start }}–{{ r.end }}  {{ r.tracker_project }}  {{ r.description }}  {{ hm(r.minutes) }}
+{% endfor %}Total  {{ enter.total }}</pre>
+  <div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <button type="button" data-copy="enter-rows">Copy</button>
+    <form method="post" action="/time/{{ v.day }}/entered" style="display:inline-flex;gap:8px;align-items:center">
+      <input type="hidden" name="client" value="{{ client }}">
+      {% if enter.open %}<label class="why"><input type="checkbox" name="as_is"> enter it as it is ({% for k, n in enter.open.items() %}{{ n }} {{ {"possible": "possible", "without_ticket": "without a ticket", "proposals": "proposal" ~ ("s" if n != 1 else "")}.get(k, k) }}{{ ", " if not loop.last }}{% endfor %} left)</label>{% endif %}
+      <button type="submit" class="primary">Mark as entered</button>
+    </form>
+  </div>
+  {% if enter.tracker.entry != "session" %}<p class="why" style="margin-top:10px">Tip: a coding session can enter this for you, through the browser (e.g. Claude in Chrome) or {{ enter.tracker.name }}'s API, and check the total there. <a href="https://github.com/mulbane/ledger/blob/main/docs/standups.md#entering-time-into-your-time-tracker" rel="noopener">How</a></p>{% endif %}
+</section>{% endif %}
+
 {% if copy %}<section class="card"><details>
   <summary><strong>Ledger's record</strong> <span class="why">what sessions show for the day ({{ hm(v.minutes) }}), kept as evidence</span></summary>{% endif %}
 <section class="card">
@@ -107,7 +110,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
 </div>
 <div>
 <section class="card">
-  <h2>Totals</h2>
+  <h2>{% if v.entered and v.entered.entries and not v.entered.changed %}Ledger's record by ticket{% else %}Totals{% endif %}</h2>
   {% for (proj, tid), m in v.totals %}<div class="row"><span class="tid">{{ tid or "" }}</span><span>{% if tid %}{{ titles.get((name_to_id[proj], tid)) or "" }}{% else %}{{ v.untracked.get(proj) or "No ticket" }}{% endif %}{% if (v.rows|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ proj }}</span>{% endif %}</span><span class="meta"><strong>{{ hm(m) }}</strong></span></div>
   {% else %}<p class="why">Nothing yet.</p>{% endfor %}
   {% if v.totals %}<div class="total"><span>Total</span><span>{{ hm(v.minutes) }}</span></div>{% endif %}

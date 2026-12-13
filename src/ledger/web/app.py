@@ -108,6 +108,11 @@ def _page(request: Request, template: str, **ctx):
         ctx["refresh"] = False
     ctx.setdefault("needs_you", _needs_you())
     ctx.setdefault("setup", _client_setup(ctx.get("client")))
+    if ctx.get("client_names"):
+        with session() as db:
+            ctx.setdefault(
+                "client_parents", {n: service.parent_of(db, n) for n in ctx["client_names"]}
+            )
     resp = templates.TemplateResponse(request, template, ctx)
     # #14: remember the client picked in this browser, so pages open on it next time.
     picked = request.query_params.get("client")
@@ -195,7 +200,15 @@ def _client_setup(client: str | None) -> dict | None:
 
 
 def _client_names(db) -> list[str]:
-    return sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
+    """Clients for the chips: alphabetical, each sub-client right after the client it's part of."""
+    names = sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
+    out = []
+    for n in names:
+        if service.parent_of(db, n) in names:
+            continue
+        out.append(n)
+        out += [s for s in service.sub_clients(db, n) if s in names]
+    return out + [n for n in names if n not in out]
 
 
 CLIENT_COOKIE = "ledger_client"
@@ -329,6 +342,22 @@ def home(request: Request, day: str | None = None):
                                 **t,
                                 "what": line.get("next") or what,
                                 "asks": asks.get(t["tracker_id"], []),
+                            }
+                        )
+            if not focus and not tix:
+                # A client that doesn't work in tickets: what's next is each project's next step.
+                for p in sorted(projs, key=lambda p: (p.priority, p.name)):
+                    if p.next_step:
+                        focus.append(
+                            {
+                                "tracker_id": None,
+                                "title": p.name,
+                                "what": p.next_step,
+                                "state": "",
+                                "project": p.name,
+                                "since": p.next_step_set_at or p.created_at,
+                                "asks": [],
+                                "href": f"/projects/{quote(p.name)}",
                             }
                         )
             # Standups are per client: none on the All view.

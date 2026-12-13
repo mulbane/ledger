@@ -10,6 +10,6 @@
   {% include "_notes.html" %}
 </section>
 {% else %}
-<section class="card"><p class="why">No standup notes saved for {{ client or "this client" }} yet. Ask a session for today's standup notes; it saves them once you approve.</p></section>
+<section class="card"><p class="why">No standup notes saved for {{ client or "this client" }} yet.{% if setup %} {% if setup.standup_days %}Its standup is on {% for i in setup.standup_days %}{{ setup.weekdays[i] }}{{ ", " if not loop.last }}{% endfor %}{% if setup.schedule.every == 2 %}, every other week{% endif %}{% else %}It has no standup days{% endif %} (<a href="#" data-dialog="dlg-standup">change</a>).{% endif %} Ask a session for the standup notes; it saves them once you approve, and Today keeps a draft until the cutoff.</p></section>
 {% endfor %}
 {% endblock %}
