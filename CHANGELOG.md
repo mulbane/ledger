@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.3
+
+- One client per page: the client is picked in the sidebar (on a phone, the top bar), and the
+  others appear only in that picker, so a page or a screenshot of it names no other client. The
+  count beside Today is the page's client's. Each client has an address, `/c/NAME`. All clients
+  is still in the picker on Today, Time and the week.
+- Sessions can read every client's time together: `time_day` and `time_week` with client `all`
+  (with each client's total); entering a day stays one client at a time.
+
 ## 0.2.2
 
 - The activity hook no longer counts a message from another session or a finished background

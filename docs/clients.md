@@ -1,11 +1,12 @@
 # Clients
 
 Projects belong to clients: whoever the work is for, or your own company. With one client you
-won't notice them; with several, every page shows one client at a time (pick it from the chips at
-the top), and Today, Time and the week can also show **All** of them together, with a subtotal per
-client.
+won't notice them; with several, every page is about one client: its name is at the top of the
+sidebar, and the others appear only when you open that picker, so a page (or a screenshot of it)
+never shows who else you work for. Today, Time and the week can also show **All clients**
+together, with a subtotal per client. Each client has its own address, `/c/NAME`, to bookmark.
 
-Each client's settings open from **⚙ settings** next to its name on any page, and its time
+Each client's settings open from **⚙ NAME settings** at the top of any page, and its time
 tracker from **⚙** next to that on the Time page and the week. Everything there can also be done
 with `ledger client …` (see [the `ledger` command](cli.md)).
 
@@ -54,7 +55,7 @@ Thursday, or none), from the ⚙ on Today's Standup card. See [standups](standup
 ## Archiving a client
 
 Stopped working for one? Archive it from its settings (or `ledger client archive NAME`): it leaves
-the chips, Today and Time, its projects become read-only, and its history stays under Past clients
+the client picker, Today and Time, its projects become read-only, and its history stays under Past clients
 on the Projects page, where you can export it or bring it back.
 
 [Back to the README](../README.md)

@@ -106,7 +106,7 @@ def _page(request: Request, template: str, **ctx):
         ctx.setdefault("refresh", ctx.get("page") in REFRESHING)
     else:
         ctx["refresh"] = False
-    ctx.setdefault("needs_you", _needs_you())
+    ctx.setdefault("needs_you", _needs_you(ctx.get("client")))
     ctx.setdefault("setup", _client_setup(ctx.get("client")))
     if ctx.get("client_names"):
         with session() as db:
@@ -128,9 +128,10 @@ def _page(request: Request, template: str, **ctx):
     return resp
 
 
-def _needs_you() -> int:
-    """What the rail counts beside Today: decisions to post, proposed time to keep or drop, and
-    folders with recent activity that match no project. Never fails a page."""
+def _needs_you(client: str | None = None) -> int:
+    """What the rail counts beside Today, for the page's client (and its sub-clients), or every
+    client on All: decisions to post, proposed time to keep or drop, and, on All or with a single
+    client, folders with recent activity that match no project. Never fails a page."""
     try:
         from sqlalchemy import func, select
 
@@ -138,7 +139,13 @@ def _needs_you() -> int:
 
         since = datetime.now(UTC) - timedelta(days=7)
         with session() as db:
-            active = [p.id for p in service.projects(db)] or [0]  # not archived clients'
+            mine = (
+                timetrack.mine(db, client)
+                if client and client != timetrack.ALL
+                else list(service.projects(db))  # not archived clients'
+            )
+            active = [p.id for p in mine] or [0]
+            everyone = not client or client == timetrack.ALL or len(_client_names(db)) == 1
             decisions = db.scalar(
                 select(func.count())
                 .select_from(Decision)
@@ -154,7 +161,7 @@ def _needs_you() -> int:
                     ActivityEvent.project_id.is_(None), ActivityEvent.at >= since
                 )
             )
-        return int(decisions or 0) + int(proposals or 0) + int(folders or 0)
+        return int(decisions or 0) + int(proposals or 0) + (int(folders or 0) if everyone else 0)
     except Exception:
         return 0
 
@@ -267,6 +274,17 @@ def _back(path: str, client: str, note: str) -> RedirectResponse:
 
 
 # ---- today ------------------------------------------------------------------------------
+
+
+@app.get("/c/{name}")
+def client_home(request: Request, name: str):
+    """A client's own address: Ledger opened on that client (and remembered, like picking it)."""
+    with session() as db:
+        names = {n.lower(): n for n in _client_names(db)}
+    found = names.get(unquote(name).strip().lower())
+    if not found:
+        raise HTTPException(404, "No such client.")
+    return RedirectResponse("/?" + urlencode({"client": found}), 303)
 
 
 @app.get("/", response_class=HTMLResponse)

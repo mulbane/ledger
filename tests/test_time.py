@@ -893,3 +893,18 @@ def test_the_hook_ignores_messages_from_automation(s, tmp_path, monkeypatch):
     time.sleep(1)
     server.shutdown()
     assert [g["event"] for g in got] == ["UserPromptSubmit", "Stop"], got
+
+
+def test_sessions_can_read_every_clients_time_together(s):
+    """`time_day` and `time_week` take client "all": every client's time, with each client's
+    total; read only, since a day goes into each client's own tracker."""
+    from ledger import mcpserver
+
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        service.add_project(db, "etl", client="Globex", dirs=["etl"])
+        assert mcpserver._client_or_all(db, "all") == timetrack.ALL
+        assert mcpserver._client_or_all(db, "All clients") == timetrack.ALL
+        assert mcpserver._client_or_all(db, "globex") == "Globex"
+        with pytest.raises(service.WriteRefused):
+            timetrack.mark_entered(db, timetrack.ALL, datetime.now().date(), source="test")

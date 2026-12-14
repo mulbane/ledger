@@ -457,7 +457,7 @@ def test_all_clients_together_on_today_time_and_the_week(board):
             timetrack.mark_entered(db, timetrack.ALL, d, source="mcp")
     q = "client=All clients"
     one = board.get("/time?client=Acme Robotics").text
-    assert 'client=All%20clients">All</a>' in one, "the All chip"
+    assert 'client=All%20clients">All clients</a>' in one, "All in the picker"
     page = board.get(f"/time?{q}").text
     assert "Acme Robotics · billing-api" in page and "Globex · data-pipeline" in page
     assert "Not in Toggl yet" not in page and "1h 30m" in page
@@ -467,7 +467,9 @@ def test_all_clients_together_on_today_time_and_the_week(board):
     week = board.get(f"/time-week?of={d.isoformat()}&{q}").text
     assert "Total this week</span><span>1h 30m" in week and "not in Toggl" not in week
     projects = board.get(f"/projects?{q}").text
-    assert 'client=All%20clients">All</a>' not in projects, "All is for Today, Time and the week"
+    assert 'client=All%20clients">All clients</a>' not in projects, (
+        "All is for Today, Time and the week"
+    )
 
 
 def test_all_clients_is_exactly_the_sum_of_each_client(board):
@@ -510,12 +512,12 @@ def test_pages_open_on_the_last_client_picked_or_the_most_recent_work(board):
 
     signed_in(board)
     home = board.get("/").text
-    assert 'class="client on" href="?client=Globex"' in home, "the most recent work's client"
+    assert '<span class="picked">Globex</span>' in home, "the most recent work's client"
     board.get("/?client=Acme Robotics")
-    assert 'class="client on" href="?client=Acme%20Robotics"' in board.get("/").text, "remembered"
-    assert 'class="client on" href="?client=Acme%20Robotics"' in board.get("/time").text
+    assert '<span class="picked">Acme Robotics</span>' in board.get("/").text, "remembered"
+    assert '<span class="picked">Acme Robotics</span>' in board.get("/time").text
     board.get("/time?client=All clients")
-    assert 'class="client on" href="?client=All%20clients">All' in board.get("/").text
+    assert '<span class="picked">All clients</span>' in board.get("/").text
     projects = board.get("/projects").text
     assert "All</a>" not in projects and "Acme Robotics" in projects, "All only where offered"
 
@@ -630,10 +632,29 @@ def test_sweep_fixes(board):
         )
         db.commit()
     page = board.get("/?client=Initech").text
-    chips = page[
-        page.index('class="clients"') : page.index("</div>", page.index('class="clients"'))
-    ]
-    assert chips.index(">Initech<") < chips.index("Initech Labs") and "↳" in chips
+    picker = page[page.index('<details class="picker">') : page.index("</details>")]
+    assert picker.index(">Initech<") < picker.index("Initech Labs") and "↳" in picker
     assert "Write the copy" in page and 'href="/projects/site"' in page
     day = board.get(f"/time/{d}?client=Acme+Robotics").text
     assert "1h 00m in Harvest</strong>" in day and "Ledger's record by ticket" in day
+
+
+def test_one_client_per_page_with_a_picker(board):
+    """A page shows its own client only (so a screenshot of it names no other client); the
+    others are in the picker; /c/<client> opens one; the count beside Today is that client's."""
+    with session() as db:
+        service.add_project(db, "site", client="Initech", dirs=["site"])
+        service.add_project(db, "labs-app", client="Initech Labs", dirs=["labs-app"])
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        service.set_parent(db, "Initech Labs", "Initech", source="test")
+        work.record_decision(db, "api", tracker_id="ACME-1", text="Ship it", source="test")
+        db.commit()
+    page = board.get("/?client=Initech").text
+    header = page[page.index("<main>") :]
+    assert "Acme Robotics" not in header.split('<details class="picker">')[0]
+    assert 'class="picker"' in page and "↳ Initech Labs" in page and "All clients" in page
+    assert 'title="Needs you"' not in page, "Acme's decision isn't Initech's to-do"
+    assert 'title="Needs you"' in board.get("/?client=Acme+Robotics").text
+    r = board.get("/c/initech", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?client=Initech"
+    assert board.get("/c/nobody", follow_redirects=False).status_code == 404

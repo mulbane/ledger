@@ -29,6 +29,14 @@ WRITE = ToolAnnotations(
 SOURCE = "mcp"
 
 
+def _client_or_all(db, client: str) -> str:
+    """A client named by a session, or every client together for "all" / "All clients"
+    (reading time only; a day is entered one client at a time)."""
+    if (client or "").strip().lower() in ("all", "all clients", timetrack.ALL.lower()):
+        return timetrack.ALL
+    return service.client_name(db, client)
+
+
 def instructions() -> str:
     s = settings()
     return f"""\
@@ -283,19 +291,18 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=READ, structured_output=False)
     def time_day(ctx: Context, client: str, date: str = "") -> str:
-        """A client's time for a day (YYYY-MM-DD, default today), ready to enter into the client's
-        time tracker (`tracker`: its name, and where the time goes there): per row, start and end
-        (24-hour, the instance's timezone), minutes, the tracker's project and the description
-        to enter; and whether the day was already entered. Before entering it, settle
-        `to_settle` with
-        the user: `possible` time (keep or drop: settle_possible), `without_ticket` rows (give
-        them a ticket: correct_time) and proposals (kept or dropped on the Time page). Ask about
-        `gaps` (meetings or work outside a session?) and `unassigned_folders` too; they don't
-        block."""
+        """A client's time for a day (YYYY-MM-DD, default today; client "all" for every client
+        together, read only), ready to enter into the client's time tracker (`tracker`: its
+        name, and where the time goes there): per row, start and end (24-hour, the instance's
+        timezone), minutes, the tracker's project and the description to enter; and whether the
+        day was already entered. Before entering it, settle `to_settle` with the user:
+        `possible` time (keep or drop: settle_possible), `without_ticket` rows (give them a
+        ticket: correct_time) and proposals (kept or dropped on the Time page). Ask about `gaps`
+        (meetings or work outside a session?) and `unassigned_folders` too; they don't block."""
 
         def fn(db):
             d = _date.fromisoformat(date) if date else _today()
-            name = service.client_name(db, client)
+            name = _client_or_all(db, client)
             view = timetrack.day(db, name, d)
             ids = [p.id for p in view["projects"]]
             return timetrack.for_session(view, work.titles(db, ids))
@@ -304,12 +311,13 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=READ, structured_output=False)
     def time_week(ctx: Context, client: str, date: str = "") -> str:
-        """The week (Monday to Sunday) containing `date`: each day's total, whether it was entered
+        """The week (Monday to Sunday) containing `date`, for a client or every client together
+        (client "all": with each client's total): each day's total, whether it was entered
         yet or changed since, and proposals waiting."""
 
         def fn(db):
             d = _date.fromisoformat(date) if date else _today()
-            w = timetrack.week(db, service.client_name(db, client), d)
+            w = timetrack.week(db, _client_or_all(db, client), d)
             return {
                 "week_of": w["monday"].isoformat(),
                 "days": [
@@ -322,6 +330,8 @@ def build(*, trusted: bool = False) -> MCPServer:
                     }
                     for x in w["days"]
                 ],
+                "minutes": round(w["minutes"]),
+                "by_client": [{"client": c, "minutes": round(m)} for c, m in w["by_client"]],
             }
 
         return run(ctx, fn)

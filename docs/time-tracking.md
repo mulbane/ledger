@@ -70,7 +70,8 @@ should get them (start, end, the tracker's project, the description) with a **Co
 **Or let a session do it** (choose "a session enters it" in the tracker settings), through the
 browser (e.g. Claude in Chrome) or the tracker's API, and ask it to "enter yesterday's time". It
 reads the day with `time_day`, which returns the tracker and, per row, the times, minutes, the
-tracker's project and the description. First it checks what Ledger wasn't sure about against the
+tracker's project and the description. (`time_day` and `time_week` with client `all` read every
+client's time together, with each client's total: handy for "how much did I work this week?") First it checks what Ledger wasn't sure about against the
 session logs on that machine (timestamps only), so it only asks you what the logs can't answer.
 Then it settles the day with you (possible time, time without a ticket, proposals waiting, long
 gaps), enters the rows, checks the day's total in the tracker, and calls `mark_entered`, which

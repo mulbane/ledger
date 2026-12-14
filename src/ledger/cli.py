@@ -335,7 +335,7 @@ def client_tickets(name: str, off: bool = typer.Option(False, "--off", help="Swi
 
 @client_app.command("archive")
 def client_archive(name: str):
-    """Archive a client you've stopped working for: off the chips, Today and Time; its
+    """Archive a client you've stopped working for: out of the client picker, Today and Time; its
     projects read-only; its history kept (Past clients on the Projects page)."""
     from . import service
     from .db import session

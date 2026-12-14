@@ -39,6 +39,21 @@
                            stroke-linecap:round; stroke-linejoin:round; flex:none; }
   .rail .who { margin-top:auto; font-size:12px; color:var(--muted); padding:12px 10px 0; }
   .topbar { display:none; }
+  .picker { position:relative; margin:2px 0 12px; }
+  .picker summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:6px; padding:7px 10px;
+                    border:1px solid var(--line); border-radius:8px; background:var(--panel); font-weight:600; }
+  .picker summary::-webkit-details-marker { display:none; }
+  .picker.one .picked { display:block; padding:7px 10px; font-weight:600; }
+  .picker .picked { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .picker .menu { position:absolute; left:0; right:0; top:calc(100% + 6px); z-index:6; background:var(--panel);
+                  border:1px solid var(--line); border-radius:10px; padding:6px; display:grid; gap:2px;
+                  box-shadow:0 8px 24px rgba(0,0,0,.18); }
+  .picker .pick { padding:7px 10px; border-radius:7px; color:var(--fg); text-decoration:none; }
+  .picker .pick:hover, .picker .pick.on { background:var(--rail); }
+  .picker .pick.sub { padding-left:18px; }
+  .picker .pick.all { border-top:1px solid var(--line); margin-top:4px; padding-top:9px; }
+  .topbar .picker { margin:0; }
+  .topbar .picker .menu { left:0; right:auto; min-width:220px; max-width:calc(100vw - 32px); }
   main { padding:28px 36px 56px; min-width:0; }
   .page { max-width:1100px; }
   @media (max-width: 800px) {
@@ -127,6 +142,7 @@
 {%- endmacro %}
 <div class="topbar">
   <a class="brand" href="/"><span class="mark">{{ settings().title[:1] }}</span>{{ settings().title }}</a>
+  {% include "_client_picker.html" %}
   <details><summary>{{ icon("menu") }}Menu</summary>
     <div class="menu">{{ navlinks() }}
       {% if request.state.user is defined %}<div class="why" style="padding:8px 10px">{{ request.state.user }} · <form method="post" action="/logout" style="display:inline"><button type="submit" class="quiet" style="padding:0">Sign out</button></form></div>{% endif %}
@@ -136,6 +152,7 @@
 <div class="shell">
   <aside class="rail" aria-label="{{ settings().title }}">
     <a class="brand" href="/"><span class="mark">{{ settings().title[:1] }}</span>{{ settings().title }}</a>
+    {% include "_client_picker.html" %}
     {{ navlinks() }}
     {% if request.state.user is defined %}<div class="who">Signed in as {{ request.state.user }}<br><form method="post" action="/logout" style="display:inline"><button type="submit" class="quiet" style="padding:0">Sign out</button></form></div>{% endif %}
   </aside>

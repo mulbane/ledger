@@ -41,7 +41,7 @@ server instead, or connecting by hand? See [connecting](docs/connecting.md).
 
 **4. Add a project.** On **Projects**, add one with the folder name of its repo (that's how
 sessions are matched to it) and, if you work for more than one client, its client. Start a session in that repo and ask it for the brief. A client's own settings (its time tracker,
-standups, tickets) open from **⚙ settings** next to its name.
+standups, tickets) open from **⚙ NAME settings** at the top of its pages.
 
 To try it with made-up data first: `docker exec ledger ledger seed-demo`, then sign in as
 `demo` / `demo`.
@@ -96,7 +96,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.2`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.3`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More
@@ -135,7 +135,8 @@ time that wasn't billed folded away.
 
 ![A day copied from the tracker](docs/screenshots/copied.jpg)
 
-**The week** of a company that doesn't work in tickets, with a product inside it (↳): time by
+**The week** of a company that doesn't work in tickets, with a product inside it (↳), and the
+client picker open: each page is about one client, so a screenshot names no other. Time by
 project, with a subtotal per client.
 
 ![The week](docs/screenshots/clients.jpg)

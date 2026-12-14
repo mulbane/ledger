@@ -342,8 +342,8 @@ def set_branch_tickets(db: Session, client: str, on: bool, *, source: str) -> tu
 
 
 def archive_client(db: Session, client: str, *, source: str) -> str:
-    """The client leaves the chips, Today and Time; its projects become read-only; its history
-    stays under Past clients. Returns the client's name as spelled on its projects."""
+    """The client leaves the client picker, Today and Time; its projects become read-only; its
+    history stays under Past clients. Returns the client's name as spelled on its projects."""
     name = next(
         (p.client for p in projects(db) if p.client and p.client.lower() == client.strip().lower()),
         None,
