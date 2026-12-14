@@ -4,6 +4,13 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.5
+
+- Carry works from what was billed: a day already entered passes on its exact time minus what
+  went into the tracker, and a day copied from the tracker (which may hold meetings Ledger never
+  saw) stands on its own, so its difference never spills into the next day. Its own record is
+  rounded without carry.
+
 ## 0.2.4
 
 - The history importer no longer counts the notice Claude Code adds when a long session's earlier

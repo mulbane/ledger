@@ -51,7 +51,9 @@ steps of `round_minutes` (15 by default; 1, 5, 6, 10, 15 and 30 are common). How
 With **carry** on (`round_carry`, or the checkbox), each day's leftover (exact minus billed) goes
 into the next day's rounding, Monday to Sunday: a day 7 minutes under makes the next day's total
 7 minutes more before it's rounded, so the week stays within one step of the exact week, not only
-each day. A day already entered keeps what was entered, and the carry continues from it.
+each day. A day already entered keeps what was entered, and the carry continues from what was
+billed that day. A day copied from the tracker (which may hold meetings Ledger never saw) stands on
+its own: the carry starts again after it.
 
 Set these per client from **⚙ time tracker** on its Time page or week, or with
 `ledger client tracker NAME --round 6 --round-mode nearest --carry`. The Time page shows the exact total

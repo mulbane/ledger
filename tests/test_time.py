@@ -914,3 +914,63 @@ def test_sessions_can_read_every_clients_time_together(s):
         assert mcpserver._client_or_all(db, "globex") == "Globex"
         with pytest.raises(service.WriteRefused):
             timetrack.mark_entered(db, timetrack.ALL, datetime.now().date(), source="test")
+
+
+def test_carry_works_from_what_was_billed(s):
+    """Carry passes on exact minus what was actually billed: a day entered counts what went into
+    the tracker, and a day copied from the tracker (with meetings Ledger never saw) doesn't spill
+    its difference into the next day."""
+    from ledger import tracker
+
+    tz = ZoneInfo(s.timezone)
+    today = datetime.now(tz).date()
+    monday = today - timedelta(days=today.weekday() + 7)
+
+    def work(day, minutes, sid):
+        a = datetime.combine(day, datetime.min.time(), tzinfo=tz).replace(hour=9)
+        for j, (off, m) in enumerate(((0, minutes // 2), (180, minutes - minutes // 2))):
+            b = a + timedelta(minutes=off)
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-1",
+                session_id=f"{sid}{j}",
+                event="UserPromptSubmit",
+                at=b,
+            )
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/abc-1",
+                session_id=f"{sid}{j}",
+                event="Stop",
+                at=b + timedelta(minutes=m),
+            )
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        tracker.save(db, "Acme Robotics", name="Harvest", round_mode="nearest", round_carry=True)
+        work(monday, 150, "m")
+        work(monday + timedelta(days=1), 67, "t")
+        db.commit()
+        # Monday copied from the tracker as 11h 40m (meetings Ledger never saw).
+        a = datetime.combine(monday, datetime.min.time(), tzinfo=tz).replace(hour=8)
+        timetrack.mark_entered(
+            db,
+            "Acme Robotics",
+            monday,
+            source="test",
+            entries=[
+                {
+                    "start": a.isoformat(),
+                    "end": (a + timedelta(minutes=700)).isoformat(),
+                    "project": "Billing",
+                    "description": "Planning and build",
+                }
+            ],
+        )
+        db.commit()
+        tue = timetrack.day(db, "Acme Robotics", monday + timedelta(days=1))
+        assert tue["minutes"] == 60, "nothing carried from the copied day"
+        mon = timetrack.day(db, "Acme Robotics", monday)
+        assert mon["minutes"] == 150 and not mon["entered"]["changed"]

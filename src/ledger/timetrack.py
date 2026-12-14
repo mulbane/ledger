@@ -188,12 +188,20 @@ def day(db: Session, client: str | None, d: date) -> dict:
 
 
 def _carry_before(db: Session, client: str, d: date) -> float:
-    """Minutes left over from rounding earlier days of d's week (exact minus billed)."""
+    """Minutes left over from rounding earlier days of d's week: exact minus what was billed. A
+    day already entered counts what went into the tracker; a day copied from the tracker stands
+    on its own (it was billed apart from what Ledger saw), so the carry starts again after it."""
     running = 0.0
     k = d - timedelta(days=d.weekday())
     while k < d:
         v = day_own(db, client, k, carry=running)
-        running += v["exact_minutes"] - v["minutes"]
+        entered = v.get("entered")
+        if entered and entered.get("from_tracker"):
+            running = 0.0
+        elif entered and not entered["changed"]:
+            running += v["exact_minutes"] - entered["minutes"]
+        else:
+            running += v["exact_minutes"] - v["minutes"]
         k += timedelta(days=1)
     return running
 
@@ -284,6 +292,10 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     rounding = _tracker(db, client) if client else {}
     step = rounding.get("round_minutes") or s.round_minutes
     mode = rounding.get("round_mode") or s.round_mode
+    if client and db.scalar(
+        select(EnteredDay.from_tracker).where(EnteredDay.client == client, EnteredDay.day == d)
+    ):
+        carry = 0.0  # a day copied from the tracker: Ledger's own record, rounded on its own
     if carry is None:
         carry = (
             _carry_before(db, client, d)
