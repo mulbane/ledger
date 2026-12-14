@@ -90,6 +90,28 @@ project, description). Ledger keeps that as what was billed, the week counts it,
 stays as evidence; nothing else changes. To match single entries instead, `correct_time(...,
 exact=true)` keeps an entry's exact minutes, unrounded.
 
+## Asking your assistant
+
+Any session connected to Ledger can work with your time, not only record it. Ask in your own
+words; it shows what it would change and waits for your OK before changing anything. For example:
+
+- **"Were the gaps on Tuesday really work?"** It reads that day (`time_day`) and the session logs on
+  that machine (timestamps only), and says which uncertain stretches were work and which weren't,
+  so you only answer what the logs can't.
+- **"Put Wednesday into Clockify"** (whatever the client's tracker is): it settles the day with
+  you, enters it through the browser or the tracker's API, checks the total there, and marks it
+  entered (see above).
+- **"Bring in what's already in our timesheet for March 2."** For a day entered before Ledger knew
+  about it: it reads the tracker's entries and keeps them as what was billed, with Ledger's record
+  as evidence.
+- **"That hour after lunch was the mobile app, not billing."** It moves the stretch: not billable
+  where it was, recorded on the right project, nothing counted twice.
+- **"What's my total across clients this month?"** `time_week` (or `time_day`) with client `all`,
+  each client's total.
+
+To have one run on a schedule instead (a standup each morning, say), see
+[scheduled sessions](scheduled-sessions.md).
+
 ## Time spent on a project, and before tracking began
 
 Each project's page has **Time spent**: tracked hours month by month since tracking began, the

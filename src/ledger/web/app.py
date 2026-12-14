@@ -396,14 +396,7 @@ def home(request: Request, day: str | None = None):
                 # A standup card for a client that works in tickets, has notes, or has standup
                 # days of its own (a weekly meeting, say).
                 "todays": todays
-                if (
-                    work.uses_tickets(db, ids)
-                    or (todays or {}).get("notes")
-                    or (
-                        service.standup_schedule(db, chosen)["own"]
-                        and service.standup_weekdays(db, chosen)
-                    )
-                )
+                if todays and (work.has_standup(db, chosen) or todays.get("state") == "saved")
                 else None,
                 "notes": todays.get("notes") if todays else None,
                 "standup_open": before,

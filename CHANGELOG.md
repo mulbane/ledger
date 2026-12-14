@@ -4,6 +4,16 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.6
+
+- A client without standups (no tickets and no standup days of its own) no longer gets the day's
+  draft saved as notes at the cutoff, nor a Standup card because of it. One rule decides whether a
+  client has standups.
+- Setup keeps your data in a folder you choose from the start (`-v ~/ledger:/data`; Compose:
+  `LEDGER_DATA`), with a Docker volume as the alternative.
+- Docs: what you can ask your assistant to do with your time (check a day against the session
+  logs, enter it, copy days from a tracker, move time between projects, totals everywhere).
+
 ## 0.2.5
 
 - Carry works from what was billed: a day already entered passes on its exact time minus what

@@ -15,13 +15,17 @@ the ticket's details, which stay in your tracker. Your data stays on your own di
 You need Docker, and Claude Code or Codex on the machine where you code (macOS or Linux; on
 Windows, use WSL). Connecting also uses `curl` and `python3` 3.11+, which most machines have.
 
-**1. Run it.** One container serves the board and the MCP server; your data goes in a volume
-(or use [`compose.yaml`](compose.yaml): `docker compose up -d`):
+**1. Run it.** One container serves the board and the MCP server. Your data is one file,
+`ledger.db`, kept in a folder you choose, where you can see it and back it up like any file:
 
 ```sh
+mkdir -p ~/ledger
 docker run -d --name ledger --restart unless-stopped -p 127.0.0.1:8000:8000 \
-  -v ledger-data:/data ghcr.io/mulbane/ledger
+  -v ~/ledger:/data ghcr.io/mulbane/ledger
 ```
+
+On Linux, also add `--user "$(id -u):$(id -g)"` so the container can write to your folder. With
+[`compose.yaml`](compose.yaml): set `LEDGER_DATA=~/ledger` in `.env`, then `docker compose up -d`.
 
 Times show in UTC until you set your time zone: add `-e LEDGER_TIMEZONE=Europe/Berlin` (yours) to
 the command.
@@ -42,6 +46,13 @@ server instead, or connecting by hand? See [connecting](docs/connecting.md).
 **4. Add a project.** On **Projects**, add one with the folder name of its repo (that's how
 sessions are matched to it) and, if you work for more than one client, its client. Start a session in that repo and ask it for the brief. A client's own settings (its time tracker,
 standups, tickets) open from **⚙ NAME settings** at the top of its pages.
+
+**5. Day to day, ask your assistant.** Any session connected to Ledger can read and fix your time,
+not only record it: "were the gaps on Tuesday really work?", "put Wednesday into Clockify", "bring
+in what's already in our timesheet for March 2", "that hour after lunch was the mobile app, not
+billing", "what's my total across clients this month?". It shows you
+what it would change and asks before it does. More in
+[asking your assistant](docs/time-tracking.md#asking-your-assistant).
 
 To try it with made-up data first: `docker exec ledger ledger seed-demo`, then sign in as
 `demo` / `demo`.
@@ -64,21 +75,12 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
 
 ## Your data
 
-Everything is one SQLite file, `ledger.db`. With the command above it's in a Docker volume,
-`ledger-data`: stopping, removing or upgrading the container keeps it, and only
-`docker volume rm ledger-data` deletes it.
+Everything is one SQLite file, `ledger.db`, in the folder you mounted (`~/ledger` above):
+stopping, removing or upgrading the container keeps it. Copy that folder and you've copied
+everything.
 
-**To keep it in a folder you choose** instead, where you can see it and back it up like any file,
-mount that folder:
-
-```sh
-mkdir -p ~/ledger
-docker run -d --name ledger --restart unless-stopped -p 127.0.0.1:8000:8000 \
-  -v ~/ledger:/data ghcr.io/mulbane/ledger
-```
-
-On a Mac or Windows that's all. On Linux, also add `--user "$(id -u):$(id -g)"` so the container
-can write to your folder.
+**Rather let Docker keep it?** Use a volume instead of a folder: `-v ledger-data:/data` (and leave
+`LEDGER_DATA` unset with Compose). Only `docker volume rm ledger-data` deletes it.
 
 **Export** time as CSV or everything as JSON from Settings → Export, whenever you like.
 
@@ -96,7 +98,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.5`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.6`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More

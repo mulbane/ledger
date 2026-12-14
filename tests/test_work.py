@@ -604,3 +604,35 @@ def test_restating_a_ticket_is_not_a_move_and_the_fallback_draft_stays_short(s):
     assert "Webhooks now retry three times with backoff" in d["wins"]
     assert len(d["wins"].splitlines()[0]) < 160, d["wins"]
     assert "ACME-2" not in d["yesterday"] and "ACME-2" in d["blockers"]
+
+
+def test_no_standup_is_saved_for_a_client_without_one(s):
+    """Past the cutoff on a weekday, the draft is saved as the day's notes only for a client with
+    standups (tickets, or standup days of its own), never for one without."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from ledger import service, work
+    from ledger.db import session
+
+    tz = ZoneInfo(s.timezone)
+    monday = datetime.now(tz).date()
+    monday -= timedelta(days=monday.weekday())
+    after_cutoff = datetime.combine(monday, datetime.min.time(), tzinfo=tz).replace(hour=15)
+    with session() as db:
+        service.add_project(db, "site", client="Home Lab", dirs=["site"])
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        work.record(
+            db,
+            "api",
+            tracker_id="ACME-1",
+            state="started",
+            source="mcp",
+            at=(after_cutoff - timedelta(days=3)).isoformat(),
+        )
+        db.commit()
+        assert not work.has_standup(db, "Home Lab") and work.has_standup(db, "Acme Robotics")
+        assert work.todays_notes(db, "Home Lab", after_cutoff)["state"] == "draft"
+        assert work.todays_notes(db, "Acme Robotics", after_cutoff)["state"] == "frozen"
+        service.set_standup_days(db, "Home Lab", ["mon"], source="test")
+        assert work.has_standup(db, "Home Lab")

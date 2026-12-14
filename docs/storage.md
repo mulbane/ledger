@@ -20,8 +20,8 @@ By default your data is one SQLite file on your disk:
 
 - **pip:** `./ledger.db` in the directory you run `ledger serve` from (set `LEDGER_DATABASE_URL`,
   e.g. `sqlite:////home/me/.local/share/ledger/ledger.db`, to put it elsewhere).
-- **Docker:** `/data/ledger.db`, in the `ledger-data` volume or the folder you mount at `/data`
-  (`-v ~/ledger:/data`). On Linux, a folder needs `--user "$(id -u):$(id -g)"` on `docker run`, or
+- **Docker:** `/data/ledger.db`, in the folder you mount at `/data` (`-v ~/ledger:/data`, as in the
+  README; with Compose, `LEDGER_DATA=~/ledger`), or in the `ledger-data` volume if you mount that. On Linux, a folder needs `--user "$(id -u):$(id -g)"` on `docker run`, or
   `sudo chown 10001 ~/ledger` (the image's own user). If Ledger can't write there it stops and says
   which.
 

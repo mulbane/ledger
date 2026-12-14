@@ -844,7 +844,7 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
     if saved:
         return {"state": "saved", "notes": saved}
     d = draft(db, name, today)
-    standup_day = is_standup_day(today, db, name)
+    standup_day = is_standup_day(today, db, name) and has_standup(db, name)
     if standup_day and now >= cutoff(today) and settings().free_text("standup_notes"):
         n = StandupNote(
             client=name,
@@ -885,6 +885,17 @@ def ticket_prefixes(db: Session, ids: list[int]) -> set[str]:
 def uses_tickets(db: Session, ids: list[int]) -> bool:
     """Whether a client works in tickets at all: its standups and ticket views depend on it."""
     return bool(ticket_prefixes(db, ids))
+
+
+def has_standup(db: Session, client: str) -> bool:
+    """Whether a client has standups: it works in tickets, or it was given standup days of its
+    own (a weekly meeting, say). A client without tickets has none unless given days."""
+    from .service import standup_schedule
+
+    sched = standup_schedule(db, client)
+    if sched["own"]:
+        return bool(sched["days"])
+    return uses_tickets(db, [p.id for p in _client_projects(db, client)])
 
 
 def _since(facts: dict) -> str:

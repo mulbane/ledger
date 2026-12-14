@@ -23,7 +23,8 @@ services:
       LEDGER_TIMEZONE: ${LEDGER_TIMEZONE:-UTC}
       LEDGER_DATABASE_URL: ${LEDGER_DATABASE_URL:-sqlite:////data/ledger.db}
     volumes:
-      - ledger-data:/data
+      # Your data: a folder you choose (LEDGER_DATA=~/ledger in .env), else a Docker volume.
+      - ${LEDGER_DATA:-ledger-data}:/data
     depends_on:
       postgres:
         condition: service_healthy
