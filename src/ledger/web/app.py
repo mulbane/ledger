@@ -503,9 +503,8 @@ def projects_page(request: Request, note: str = ""):
     with session() as db:
         chosen, names = _pick_client(request, db)
         rows = []
-        for p in service.projects(db):
-            if (p.client or timetrack.NO_CLIENT) != chosen:
-                continue
+        # A client's own projects, then its sub-clients' (the same set its Today and Time count).
+        for p in timetrack.mine(db, chosen) if chosen else []:
             tix = work.tickets(db, [p.id])
             open_ = [t for t in tix if t["state"] != "done"]
             rows.append(

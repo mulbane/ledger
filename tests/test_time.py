@@ -563,6 +563,12 @@ def test_replies_to_automation_are_not_the_persons_turn(tmp_path):
         msg("2026-11-30T10:01:00Z", "assistant"),
         msg("2026-11-30T14:00:00Z", "user", "<task-notification>ci passed</task-notification>"),
         msg("2026-11-30T14:02:00Z", "assistant"),
+        msg(
+            "2026-11-30T15:00:00Z",
+            "user",
+            "<artifact-content-authored-by-others/> The summarized conversation included ...",
+        ),
+        msg("2026-11-30T15:01:00Z", "assistant"),
         msg("2026-11-30T21:00:00Z", "user", "ship it", origin={"kind": "human"}),
         msg("2026-11-30T21:05:00Z", "assistant"),
     ]

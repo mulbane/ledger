@@ -2,7 +2,7 @@
 {# Connect a machine, API tokens, then every effective setting, read-only. Secrets are masked. #}
 {% block header %}
 <div class="head"><h1>Settings</h1>
-<p class="sub">Instance settings are read-only here: they come from {% if config_file %}<code>{{ config_file }}</code>{% else %}<code>ledger.toml</code> (none found){% endif %} or <code>LEDGER_*</code> environment variables; the environment wins. A client's own settings (its tracker, standups, tickets) open from <strong>⚙ settings</strong> next to its name; a project's from the ⚙ next to the project's name.</p></div>
+<p class="sub">Instance settings are read-only here: they come from {% if config_file %}<code>{{ config_file }}</code>{% else %}<code>ledger.toml</code> (none found){% endif %} or <code>LEDGER_*</code> environment variables; the environment wins. A client's own settings (its tracker, standups, tickets) open from <strong>⚙ NAME settings</strong> at the top of its pages; a project's from the ⚙ next to the project's name.</p></div>
 {% endblock %}
 {% block body %}
 {% if note %}<p class="card">{{ note }}</p>{% endif %}

@@ -658,3 +658,14 @@ def test_one_client_per_page_with_a_picker(board):
     r = board.get("/c/initech", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/?client=Initech"
     assert board.get("/c/nobody", follow_redirects=False).status_code == 404
+
+
+def test_a_parents_projects_include_its_sub_clients(board):
+    with session() as db:
+        service.add_project(db, "site", client="Initech", dirs=["site"])
+        service.add_project(db, "labs-app", client="Initech Labs", dirs=["labs-app"])
+        service.set_parent(db, "Initech Labs", "Initech", source="test")
+        db.commit()
+    page = board.get("/projects?client=Initech").text
+    assert 'href="/projects/site"' in page and 'href="/projects/labs-app"' in page
+    assert "↳ Initech Labs" in page.split('href="/projects/labs-app"')[1][:200]

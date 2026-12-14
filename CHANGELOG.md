@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.4
+
+- The history importer no longer counts the notice Claude Code adds when a long session's earlier
+  conversation is summarized as a prompt (it could make an hour of "possible time" out of it).
+- A client's Projects page also lists its sub-clients' projects, marked ↳, the same set its Today
+  and Time count.
+- Settings says where a client's settings are now (⚙ NAME settings at the top of its pages).
+
 ## 0.2.3
 
 - One client per page: the client is picked in the sidebar (on a phone, the top bar), and the

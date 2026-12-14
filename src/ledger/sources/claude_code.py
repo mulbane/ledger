@@ -52,7 +52,12 @@ def git(*a):
         return ""
 # Messages from automation (a finished background task, another session) aren't the person's
 # activity, nor are replies to them. Read here, on this machine; nothing of them is sent.
-AUTOMATED = ("<task-notification", "<cross-session-message", "Another Claude session sent a message")
+AUTOMATED = (
+    "<task-notification",
+    "<cross-session-message",
+    "Another Claude session sent a message",
+    "<artifact-content-authored-by-others",
+)
 def automated():
     if d.get("hook_event_name") == "UserPromptSubmit":
         return (d.get("prompt") or "").lstrip().startswith(AUTOMATED)
@@ -111,8 +116,11 @@ session id. Never anything said. Safe to run again: Ledger skips what it already
 import argparse, glob, json, os, sys, urllib.request
 
 URL = "__URL__/api/activity/batch"
-SKIP = ("<task-notification", "<local-command-stdout", "<cross-session-message", "<system-reminder")
-AUTOMATED = ("<task-notification", "<cross-session-message")
+SKIP = ("<task-notification", "<local-command-stdout", "<cross-session-message", "<system-reminder",
+        "<artifact-content-authored-by-others")
+# Messages from automation, not the person: a finished task, another session, or the notice added
+# when a long session's earlier conversation is summarized.
+AUTOMATED = ("<task-notification", "<cross-session-message", "<artifact-content-authored-by-others")
 '''
     + _TOKEN
     + r"""
