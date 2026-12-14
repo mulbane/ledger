@@ -15,7 +15,18 @@ from datetime import datetime, timedelta
 
 #: A tracker ticket, e.g. ABC-123. References only: the ticket's detail stays in the tracker.
 TRACKER_ID = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,6}$")
-TASK_STATES = ("todo", "started", "in progress", "blocked", "in review", "done")
+TASK_STATES = (
+    "todo",
+    "started",
+    "in progress",
+    "blocked",
+    "in review",
+    "approved",
+    "merged into parent",
+    "done",
+)
+#: A ticket whose PR was merged into another ticket's branch (a stack): it's done when that one is.
+MERGED_INTO_PARENT = "merged into parent"
 
 #: What must never be stored, as (rule, pattern). Plain code, no model.
 SENSITIVE: tuple[tuple[str, re.Pattern], ...] = (
@@ -470,6 +481,12 @@ def short_title(title: str | None, words: int = 7) -> str | None:
     kept = title.split()
     cut = len(kept) > words
     kept = kept[:words]
+    if cut:
+        # Cut at the last comma or colon within the words kept, not mid-list:
+        # "Prod login nodes: shared host keys, node" -> "Prod login nodes: shared host keys".
+        breaks = [i for i, w in enumerate(kept[:-1], 1) if w.endswith((",", ";")) and i >= 3]
+        if breaks:
+            kept = kept[: breaks[-1]]
     while cut and len(kept) > 3 and kept[-1].lower() in _DANGLING:
         kept.pop()  # never end on "... but not in"
     return " ".join(kept).rstrip(",;:")

@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.7
+
+- Two ticket states (#50): `approved` (its PR is approved and checks pass; Today puts it first
+  and suggests merging, or asking a session to with your OK) and `merged into parent` (its PR
+  went into another ticket's branch, a stack; record it with `parent`). A ticket merged into its
+  parent is done when the parent is, and its own children after it. Migration 0007.
+- A shortened title cuts at its last comma rather than mid-list.
+
 ## 0.2.6
 
 - A client without standups (no tickets and no standup days of its own) no longer gets the day's

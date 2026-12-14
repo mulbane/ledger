@@ -71,6 +71,8 @@ class Handoff(Base):
     remaining: Mapped[str | None] = mapped_column(Text)
     # One plain sentence: what changed (for standups), and the ticket's own next step.
     update_line: Mapped[str | None] = mapped_column(Text)
+    # With "merged into parent": the ticket whose branch this one was merged into.
+    parent: Mapped[str | None] = mapped_column(String(20))
     next_line: Mapped[str | None] = mapped_column(String(200))
 
     project: Mapped[Project] = relationship(back_populates="handoffs")

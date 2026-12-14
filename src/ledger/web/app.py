@@ -342,11 +342,13 @@ def home(request: Request, day: str | None = None):
                     asks.setdefault(q["tracker_id"], []).append(q)
             now_tid = current["tracker_id"] if current else None
             order = [
+                ("approved", "Approved: merge it, or ask a session to with your OK"),
                 ("in review", "Follow up on the review"),
                 ("blocked", "Chase what's blocking it"),
                 ("in progress", "Carry on"),
                 ("started", "Carry on"),
                 ("todo", "Up next"),
+                ("merged into parent", "Waits on its parent"),
             ]
             focus = []
             lines = work.latest_lines(db, ids)
@@ -355,10 +357,18 @@ def home(request: Request, day: str | None = None):
                 for t in tix:
                     if t["state"] == st and t["tracker_id"] != now_tid:
                         line = lines.get((pid.get(t["project"]), t["tracker_id"]), {})
+                        if st == "approved":
+                            what_now = what  # the suggestion comes first
+                        elif st == "merged into parent":
+                            what_now = (
+                                f"Waits on {t.get('parent') or 'its parent'}: done when it lands"
+                            )
+                        else:
+                            what_now = line.get("next") or what
                         focus.append(
                             {
                                 **t,
-                                "what": line.get("next") or what,
+                                "what": what_now,
                                 "asks": asks.get(t["tracker_id"], []),
                             }
                         )

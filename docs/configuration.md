@@ -35,7 +35,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `writes_per_hour` | `30` | Cap on writes per hour (handoffs, decisions, questions, standups) |
 | `events_per_hour` | `2000` | Cap on live activity events per hour |
 | `tracker_id_pattern` | `^[A-Z][A-Z0-9]{1,9}-\d{1,6}$` | What a ticket id looks like |
-| `task_states` | `todo, started, in progress, blocked, in review, done` | Ticket states |
+| `task_states` | `todo, started, in progress, blocked, in review, approved, merged into parent, done` | Ticket states. `approved`: Today suggests merging. `merged into parent`: merged into another ticket's branch, done when that one is |
 | `next_step_max` | `140` | Characters in a next step |
 | `update_max` | `200` | Characters in a handoff's update: one plain sentence saying what changed |
 | `decision_max` | `140` | Characters in a decision |

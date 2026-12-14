@@ -117,9 +117,15 @@ def build(*, trusted: bool = False) -> MCPServer:
         update: str = "",
         done: str = "",
         remaining: str = "",
+        parent: str = "",
     ) -> str:
         """Where a ticket stands: `tracker_id` (ABC-123), `state` (todo, started, in progress,
-        blocked, in review, done), `update` and `next_step`.
+        blocked, in review, approved, merged into parent, done), `update` and `next_step`.
+
+        `approved`: its PR is approved and checks pass, ready to merge (Today suggests merging;
+        merge only with the user's OK). `merged into parent` with `parent` (the ticket id): its PR
+        was merged into another ticket's branch, not the default branch; it's done when the parent
+        is recorded done.
 
         `update`: one plain sentence saying what changed, as you'd say it at standup, e.g. "CI
         now installs the release packages on the test account; waiting on the platform team's
@@ -141,6 +147,7 @@ def build(*, trusted: bool = False) -> MCPServer:
                 at=at,
                 title=title,
                 update=update,
+                parent=parent,
                 source=SOURCE,
                 done=done,
                 remaining=remaining,

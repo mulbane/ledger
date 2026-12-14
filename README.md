@@ -60,7 +60,8 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
 ## What it does
 
 - **Where each ticket stands.** Sessions hand off a ticket, its state and a short next step; the
-  next session starts from there.
+  next session starts from there. An approved PR is suggested for merging, and a PR merged into
+  another ticket's branch (a stack) waits on that ticket and is done when it is.
 - **Decisions and questions** to post to your tracker or take into your next conversation, kept
   until you're done with them.
 - **Standups** short enough to say out loud, ready on Today before the meeting: daily, weekly or
@@ -98,7 +99,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.6`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.2.7`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More

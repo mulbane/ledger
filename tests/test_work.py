@@ -636,3 +636,45 @@ def test_no_standup_is_saved_for_a_client_without_one(s):
         assert work.todays_notes(db, "Acme Robotics", after_cutoff)["state"] == "frozen"
         service.set_standup_days(db, "Home Lab", ["mon"], source="test")
         assert work.has_standup(db, "Home Lab")
+
+
+def test_approved_and_stacked_tickets(s, board):
+    """An approved ticket is suggested for merging; a ticket merged into another's branch waits
+    on it and is done when the parent is (and its own children after it)."""
+    from ledger import service, work
+    from ledger.db import session
+
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+
+        def rec(tid, st, **kw):
+            return work.record(db, "api", tracker_id=tid, state=st, source="mcp", **kw)
+
+        rec("ACME-10", "in review", title="Retry webhooks")
+        rec("ACME-12", "merged into parent", parent="ACME-10", title="Back off on failures")
+        rec("ACME-14", "merged into parent", parent="ACME-12", title="Log the retries")
+        rec("ACME-20", "approved", title="Invoice CSV export")
+        db.commit()
+        with pytest.raises(service.WriteRefused):
+            rec("ACME-30", "merged into parent")  # needs its parent
+        with pytest.raises(service.WriteRefused):
+            rec("ACME-31", "in review", parent="ACME-10")
+    page = board.get("/?client=Acme+Robotics").text
+    assert "Approved: merge it" in page and "merged into ACME-10" in page
+    assert "Waits on ACME-10" in page
+    with session() as db:
+        work.record(db, "api", tracker_id="ACME-10", state="done", source="mcp")
+        db.commit()
+        states = {
+            t["tracker_id"]: t["state"] for t in work.tickets(db, [service.find(db, "api").id])
+        }
+    assert states["ACME-12"] == "done" and states["ACME-14"] == "done", states
+    assert states["ACME-20"] == "approved"
+
+
+def test_shortened_titles_cut_at_a_comma():
+    from ledger.rules import short_title
+
+    assert short_title("Prod login nodes: shared host keys, node names and certs") == (
+        "Prod login nodes: shared host keys"
+    )

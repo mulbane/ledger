@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import Decision, Handoff, Project, Question, StandupNote, Ticket
-from .rules import about, first_clause, short_title
+from .rules import MERGED_INTO_PARENT, about, first_clause, short_title
 from .service import (
     WriteRefused,
     check_cap,
@@ -37,7 +37,15 @@ PROSE = ("done", "remaining")
 #: references, not content.
 REFUSED = ("decisions", "follow_up", "follow_up_on", "settles", "ref")
 #: Open tickets that need the owner come first.
-STATE_ORDER = {"blocked": 0, "in review": 1, "in progress": 2, "started": 3, "todo": 4}
+STATE_ORDER = {
+    "approved": 0,
+    "blocked": 1,
+    "in review": 2,
+    "in progress": 3,
+    "started": 4,
+    "merged into parent": 5,
+    "todo": 6,
+}
 
 
 def _tz() -> ZoneInfo:
@@ -55,9 +63,13 @@ def record(
     at: str | datetime | None = None,
     title: str = "",
     update: str = "",
+    parent: str = "",
     **prose,
 ) -> Handoff:
     """A handoff: which ticket, where it stands, and the next step.
+
+    `parent`: with state "merged into parent", the ticket whose branch this one's PR was merged
+    into (a stack). When that ticket is recorded done, this one is too.
 
     `at`: when the state change really happened, to backfill earlier work from the tracker. Not
     in the future, at most `backfill_days` back, and marked as a backfill."""
@@ -73,6 +85,13 @@ def record(
         )
     tid = _tracker_id(tracker_id)
     st = _state(state)
+    parent_tid = _tracker_id(parent, required=False) if parent else None
+    if st == MERGED_INTO_PARENT and not parent_tid:
+        raise WriteRefused('"merged into parent" needs `parent`: the ticket it was merged into.')
+    if parent_tid and st != MERGED_INTO_PARENT:
+        raise WriteRefused('`parent` goes with the state "merged into parent".')
+    if parent_tid == tid:
+        raise WriteRefused("A ticket can't be merged into itself.")
     next_step = (next_step or "").strip()
     if next_step:
         check_text("next_step", next_step, limit=settings().next_step_max)
@@ -102,14 +121,43 @@ def record(
         remaining=notes["remaining"],
         update_line=update or None,
         next_line=next_step or None,
+        parent=parent_tid,
     )
     if when:
         h.created_at = when
     db.add(h)
+    if st == "done":
+        db.flush()
+        _close_children(db, p, tid, source=source, at=h.created_at)
     if next_step and not when:  # a backfill never overwrites today's next step
         p.next_step, p.next_step_set_at = next_step, datetime.now(UTC)
     log(db, source, "handoff", p.name, f"{tid} {st}")
     return h
+
+
+def _close_children(db: Session, p: Project, parent_tid: str, *, source: str, at) -> None:
+    """The parent landed: every ticket of the client still "merged into parent" with it is done
+    too (and theirs in turn)."""
+    from .service import projects as _projects
+
+    client = (p.client or "").lower()
+    ids = [x.id for x in _projects(db, include_archived=True) if (x.client or "").lower() == client]
+    for t in tickets(db, ids):
+        if t["state"] == MERGED_INTO_PARENT and t.get("parent") == parent_tid:
+            child = db.get(Project, t["project_id"])
+            db.add(
+                Handoff(
+                    project=child,
+                    source=f"{source}:parent",
+                    tracker_id=t["tracker_id"],
+                    state="done",
+                    update_line=f"Landed with {parent_tid}.",
+                    created_at=at,
+                )
+            )
+            log(db, source, "handoff", child.name, f"{t['tracker_id']} done with {parent_tid}")
+            db.flush()
+            _close_children(db, child, t["tracker_id"], source=source, at=at)
 
 
 def backfill_time(at) -> datetime | None:
@@ -518,6 +566,7 @@ def tickets(db: Session, project_ids: list[int]) -> list[dict]:
         if not t["history"] or t["history"][-1]["state"] != h.state:
             t["history"].append({"state": h.state, "at": h.created_at})
         t["touched"] = h.created_at
+        t["parent"] = h.parent
     known = titles(db, project_ids)
     for t in by.values():
         t["state"] = t["history"][-1]["state"]
@@ -649,6 +698,8 @@ def answered_questions(db: Session, project_ids: list[int], limit: int = 20) -> 
 SPOKEN = {
     "done": "done",
     "in review": "sent to review",
+    "approved": "approved",
+    "merged into parent": "merged into the parent's branch",
     "in progress": "in progress",
     "started": "started",
     "blocked": "blocked",

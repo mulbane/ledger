@@ -67,7 +67,16 @@ class Settings(BaseSettings):
 
     # ---- tickets and text -----------------------------------------------------------------
     tracker_id_pattern: str = r"^[A-Z][A-Z0-9]{1,9}-\d{1,6}$"
-    task_states: list[str] = ["todo", "started", "in progress", "blocked", "in review", "done"]
+    task_states: list[str] = [
+        "todo",
+        "started",
+        "in progress",
+        "blocked",
+        "in review",
+        "approved",
+        "merged into parent",
+        "done",
+    ]
     next_step_max: int = 140
     decision_max: int = 140
     question_max: int = 300
