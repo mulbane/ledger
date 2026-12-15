@@ -738,7 +738,6 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     tix = tickets(db, [p.id for p in mine])
     by = {(t["project"], t["tracker_id"]): t.get("title") for t in tix}
     moved = {(m["project"], m["tracker_id"]): m for m in facts["moved"]}
-    said: set = set()
     ids = [p.id for p in mine]
     pid = {p.name: p.id for p in mine}
     lines = latest_lines(db, ids)
@@ -748,8 +747,19 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
 
     def sentence(text: str) -> str:
         """The first clause of a session's sentence, short enough to say: the draft is a
-        fallback for days no session wrote the standup."""
-        return first_clause(text)
+        fallback for days no session wrote the standup. Capitalized, ending in a period."""
+        t = first_clause(text).strip().rstrip(".")
+        return (t[:1].upper() + t[1:] + ".") if t else ""
+
+    named: dict = {}  # ticket id -> its short title, for Details
+
+    def lead(t: dict) -> str:
+        """A line's first part: the ticket's short title in bold (the thing itself), so it's
+        understood cold; the id goes to Details."""
+        key = (t.get("project"), t["tracker_id"])
+        title = short_title(t.get("title") or by.get(key), settings().title_words)
+        named.setdefault(t["tracker_id"], title)
+        return f"**{title or t['tracker_id']}.**"
 
     blocked_keys = {(t["project"], t["tracker_id"]) for t in tix if t["state"] == "blocked"}
 
@@ -759,7 +769,7 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     for m in facts["moved"]:
         if m["to"] in ("done", "in review"):
             what = m.get("update") or SPOKEN.get(m["to"], m["to"])
-            wins_.append(f"{say(m, by, said)}: {sentence(what)}")
+            wins_.append(f"{lead(m)} {sentence(what)}")
     wins_ = wins_[: s.standup_wins]
     yesterday: list[str] = []
     covered: set = set()
@@ -777,14 +787,14 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
                 continue  # said under Blockers
             m = moved.get((project, tid))
             covered.add((project, tid))
-            who = say({"tracker_id": tid, "project": project}, by, said)
+            who = lead({"tracker_id": tid, "project": project})
             if m and m.get("update") and m["to"] not in ("done", "in review"):
-                yesterday.append(f"{who}: {sentence(m['update'])}")
+                yesterday.append(f"{who} {sentence(m['update'])}")
             elif m and m["to"] in ("done", "in review"):
                 continue  # already a win
             else:
                 change = f", {SPOKEN.get(m['to'], m['to'])}" if m else ""
-                yesterday.append(f"{who}: {about(minutes)}{change}.")
+                yesterday.append(f"{who} {sentence(about(minutes) + change)}")
     for m in facts["moved"]:  # moved with an update but no time in a session
         k = (m["project"], m["tracker_id"])
         if (
@@ -793,11 +803,11 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
             and m.get("update")
             and m["to"] not in ("done", "in review")
         ):
-            yesterday.append(f"{say(m, by, said)}: {sentence(m['update'])}")
+            yesterday.append(f"{lead(m)} {sentence(m['update'])}")
     yesterday = yesterday[: s.standup_yesterday]
     if not yesterday:
         yesterday = [
-            f"{say(m, by, said)}: {SPOKEN.get(m['to'], m['to'])}."
+            f"{lead(m)} {sentence(SPOKEN.get(m['to'], m['to']))}"
             for m in facts["moved"]
             if m["to"] not in ("done", "in review", "blocked")
         ][: s.standup_yesterday]
@@ -816,13 +826,13 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
         canned = {"in review": "follow up on the review", "todo": "up next"}.get(
             t["state"], "keep going"
         )
-        today_lines.append(f"{say(t, by, said)}: {sentence(nxt or canned)}")
+        today_lines.append(f"{lead(t)} {sentence(nxt or canned)}")
     blockers = []
     for t in tix:
         if t["state"] == "blocked":
             why = line(t["project"], t["tracker_id"]).get("update")
-            who = say(t, by, said)
-            blockers.append(f"{who}: {sentence(why)}" if why else f"{who} is blocked.")
+            who = lead(t)
+            blockers.append(f"{who} {sentence(why)}" if why else f"{who} Blocked.")
     return {
         "day": today.isoformat(),
         "covers": facts["day"],
@@ -831,12 +841,18 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
         "yesterday": "\n".join(yesterday),
         "today": "\n".join(today_lines),
         "blockers": "\n".join(blockers) or "None.",
-        "details": "",
+        "details": "\n".join(f"{tid}: {title}" if title else tid for tid, title in named.items()),
     }
 
 
-def cutoff(today: date) -> datetime:
-    hh, mm = (int(x) for x in settings().standup_cutoff.split(":"))
+def cutoff(today: date, db: Session | None = None, client: str | None = None) -> datetime:
+    """When the day's standup starts: the client's meeting time, else `standup_cutoff`."""
+    text = settings().standup_cutoff
+    if db is not None and client:
+        from .service import standup_schedule
+
+        text = standup_schedule(db, client)["time"]
+    hh, mm = (int(x) for x in text.split(":"))
     return datetime.combine(today, datetime.min.time(), tzinfo=_tz()).replace(hour=hh, minute=mm)
 
 
@@ -901,7 +917,8 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
     said = any((d.get(k) or "").strip() for k in ("wins", "yesterday", "today")) or (
         (d.get("blockers") or "").strip() not in ("", "None.")
     )
-    if standup_day and said and now >= cutoff(today) and settings().free_text("standup_notes"):
+    at = cutoff(today, db, name)
+    if standup_day and said and now >= at and settings().free_text("standup_notes"):
         n = StandupNote(
             client=name,
             day=today,
@@ -909,8 +926,8 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
             today=d["today"],
             blockers=d["blockers"],
             wins=d["wins"],
-            details="",
-            saved_by=f"ledger (draft at {settings().standup_cutoff})",
+            details=d.get("details") or "",
+            saved_by=f"ledger (draft at {at:%H:%M})",
         )
         try:
             with db.begin_nested():  # two reads at the cutoff: the second finds the first's
@@ -924,7 +941,7 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
     return {
         "state": "draft",
         "draft": d,
-        "until": cutoff(today) if standup_day else None,
+        "until": cutoff(today, db, name) if standup_day else None,
     }
 
 

@@ -287,6 +287,7 @@ def client_standup(
     default: bool = typer.Option(False, "--default", help="Back to the instance's days"),
     every: int = typer.Option(1, help="1: every week; 2: every other week"),
     start: str = typer.Option("", help="Every other week: the date of one meeting, YYYY-MM-DD"),
+    time: str = typer.Option("", help="When the meeting starts, HH:MM (default standup_cutoff)"),
 ):
     """A client's standup cadence, when it differs from `standup_weekdays`: which days, every
     week or every other week (counted from one meeting's date)."""
@@ -307,6 +308,7 @@ def client_standup(
                 source="cli",
                 every=every,
                 start=_date.fromisoformat(start) if start else None,
+                time=time or None,
             )
     except service.WriteRefused as e:
         _fail(str(e))

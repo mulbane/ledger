@@ -283,7 +283,9 @@ def test_the_today_view_shows_now_next_time_and_what_needs_you(s, board):
     assert "Install packages" in page and "45m" in page and "Today so far" in page
     assert "Next" in page and "location.reload()" in page and "GLX-9" not in page
     globex = board.get("/?client=globex").text
-    assert "GLX-9" in globex and "ABC-1" not in globex and "GLX-9 is blocked." in globex
+    assert (
+        "GLX-9" in globex and "ABC-1" not in globex and "<strong>GLX-9.</strong> Blocked." in globex
+    )
 
 
 def test_now_shows_what_was_last_worked_on_and_says_just_started(board):

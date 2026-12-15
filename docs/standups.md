@@ -10,9 +10,12 @@ state and roughly how long was spent.
 
 **The draft.** On each standup day Ledger keeps a draft for each client on the Today page, with a
 Copy button: **Wins** (done or sent to review), **Yesterday** (what moved and where the time
-went), **Today** (a review to follow up, the ticket in progress, what's next) and **Blockers**. At
-`standup_cutoff` (10:30 by default) the draft is saved as that day's notes. Past notes are on the
-Standups page, and each new standup starts from the last one's Today.
+went), **Today** (a review to follow up, the ticket in progress, what's next) and **Blockers**.
+Each line is the ticket's short title in bold, then what the session said about it ("**Webhook
+retries.** Failed deliveries now retry three times."); the ticket ids are under **Details**. At the
+client's meeting time (⚙ on the Standup card; `standup_cutoff`, 10:30, by default) the draft is
+saved as that day's notes, unless a session saved better ones first, and the notes say Ledger wrote
+them. Past notes are on the Standups page, and each new standup starts from the last one's Today.
 
 **A better one from a session.** Ask a session for "today's standup": it calls `standup`, writes it
 up with the tracker's titles and what changed in the code host, and saves it with `save_standup`

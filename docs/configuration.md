@@ -56,7 +56,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `possible_gap_minutes` | `60` | Quick prompts no further apart than this, whose time wasn't counted, show as possible time to keep or drop; `0` turns it off |
 | `time_tracker` | *(empty)* | Your time tracker's name (Toggl, Harvest, Jira Tempo…), for clients that don't set their own (**⚙ time tracker** on the Time page); empty: time isn't entered anywhere |
 | `client_token_file` | *(empty)* | Where Claude Code's hook reads its token (Codex uses `$CODEX_HOME/ledger-token`); empty: `$CLAUDE_CONFIG_DIR/ledger-token`, else `~/.ledger-token` |
-| `standup_cutoff` | `10:30` | The draft is saved as the day's notes at this time |
+| `standup_cutoff` | `10:30` | The draft is saved as the day's notes at this time, for clients without a meeting time of their own (set on the Standup card's ⚙) |
 | `standup_weekdays` | `mon … fri` | Days with a standup, unless a client has its own (`ledger client standup`) |
 | `standup_wins` | `3` | Lines of Wins in the draft |
 | `standup_yesterday` | `3` | Lines of Yesterday |

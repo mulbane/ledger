@@ -380,14 +380,19 @@ def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
         t = work.todays_notes(db, "acme robotics", now=at(monday, 9, 0))
         d = t["draft"]
         assert t["state"] == "draft" and d["covers"] == friday.isoformat(), "Monday covers Friday"
-        assert d["wins"] == "ABC-1, Webhook retries: done."
-        assert d["yesterday"] == "ABC-2: in progress.", "a blocked ticket is said under Blockers"
-        assert d["today"] == "ABC-2: keep going."
-        assert d["blockers"] == "ABC-3, Invoice rounding is blocked."
-        assert sum(len(x.split()) for x in d.values()) <= 60, "short enough to say"
+        # Each line: the thing in bold, then what happened; ticket ids go to Details.
+        assert d["wins"] == "**Webhook retries.** Done."
+        assert d["yesterday"] == "**ABC-2.** In progress.", "a blocked ticket is under Blockers"
+        assert d["today"] == "**ABC-2.** Keep going."
+        assert d["blockers"] == "**Invoice rounding.** Blocked."
+        assert (
+            "ABC-1: Webhook retries" in d["details"] and "ABC-3: Invoice rounding" in d["details"]
+        )
+        spoken = (d["wins"], d["yesterday"], d["today"], d["blockers"])
+        assert sum(len(x.split()) for x in spoken) <= 60, "short enough to say"
     with session() as db:  # past the cutoff on a standup day: saved as the day's notes, once
         t = work.todays_notes(db, "acme robotics", now=at(monday, 10, 31))
-        assert t["state"] == "frozen" and t["notes"].wins == "ABC-1, Webhook retries: done."
+        assert t["state"] == "frozen" and t["notes"].wins == "**Webhook retries.** Done."
     with session() as db:
         assert work.todays_notes(db, "acme robotics", now=at(monday, 11, 0))["state"] == "saved"
         assert db.query(StandupNote).count() == 1
@@ -443,8 +448,8 @@ def test_the_standup_names_the_tickets_with_the_most_time_yesterday(s):
     with session() as db:
         out = work.draft(db, "acme robotics", d + timedelta(days=1))
     assert out["yesterday"].splitlines() == [
-        "ABC-1, Production deploy: about 3 hours, in progress.",
-        "ABC-2: about 45 minutes.",
+        "**Production deploy.** About 3 hours, in progress.",
+        "**ABC-2.** About 45 minutes.",
     ]
 
 
@@ -603,7 +608,7 @@ def test_restating_a_ticket_is_not_a_move_and_the_fallback_draft_stays_short(s):
     assert [m["tracker_id"] for m in facts["moved"]] == ["ACME-1", "ACME-2"]
     assert "Webhooks now retry three times with backoff" in d["wins"]
     assert len(d["wins"].splitlines()[0]) < 160, d["wins"]
-    assert "ACME-2" not in d["yesterday"] and "ACME-2" in d["blockers"]
+    assert "ACME-2" not in d["yesterday"] and d["blockers"] != "None." and "ACME-2" in d["details"]
 
 
 def test_no_standup_is_saved_for_a_client_without_one(s):
@@ -699,3 +704,40 @@ def test_an_empty_draft_is_not_saved_at_the_cutoff(s):
         db.commit()
         assert work.has_standup(db, "Home Lab")
         assert work.todays_notes(db, "Home Lab", after_cutoff)["state"] == "draft"
+
+
+def test_a_client_meeting_time_is_its_cutoff(s):
+    """A client's own meeting time is when its draft becomes the day's notes; others keep the
+    instance's cutoff."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from ledger import service, work
+    from ledger.db import session
+
+    tz = ZoneInfo(s.timezone)
+    monday = datetime.now(tz).date()
+    monday -= timedelta(days=monday.weekday())
+
+    def at(h, m=0):
+        return datetime.combine(monday, datetime.min.time(), tzinfo=tz).replace(hour=h, minute=m)
+
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        work.record(
+            db,
+            "api",
+            tracker_id="ACME-1",
+            state="started",
+            source="mcp",
+            at=(at(9) - timedelta(days=3)).isoformat(),
+        )
+        service.set_standup_days(db, "Acme Robotics", ["mon", "fri"], source="test", time="9:00")
+        db.commit()
+        assert service.standup_schedule(db, "Acme Robotics")["time"] == "09:00"
+        assert work.cutoff(monday, db, "Acme Robotics") == at(9)
+        assert work.todays_notes(db, "Acme Robotics", at(8, 59))["state"] == "draft"
+        n = work.todays_notes(db, "Acme Robotics", at(9, 1))
+        assert n["state"] == "frozen" and n["notes"].saved_by == "ledger (draft at 09:00)"
+        with pytest.raises(service.WriteRefused):
+            service.set_standup_days(db, "Acme Robotics", ["mon"], source="test", time="25:00")

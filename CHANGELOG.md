@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.9
+
+- Each client can have its own meeting time (Standup card ⚙, or `ledger client standup NAME --days … --time 09:00`): the
+  draft updates until then and is saved as the day's notes at that time. `standup_cutoff` stays
+  the default.
+- The built-in draft reads like a session's: each line is the ticket's short title in bold, then
+  what the session said about it; ticket ids are under Details. Notes Ledger saved itself say so.
+- Bold (`**…**`) in standup notes shows as bold on the board.
+
 ## 0.2.8
 
 - A standup draft with nothing in it (no wins, moves, plans or blockers) is no longer saved as

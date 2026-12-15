@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from sqlalchemy import select
 
 from .. import __version__, config, connect, service, spent, sso, timetrack, tokens, tracker, work
@@ -67,6 +68,15 @@ templates.env.filters["clock"] = _clock
 templates.env.filters["hhmm"] = _hhmm
 templates.env.filters["ago"] = _ago
 templates.env.filters["short_title"] = lambda t: short_title(t, settings().title_words)
+
+
+def _bold(text) -> Markup:
+    """Standup text with **bold** shown as bold; everything else escaped."""
+    safe = str(escape(text or ""))
+    return Markup(re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe))
+
+
+templates.env.filters["bold"] = _bold
 templates.env.globals["settings"] = settings
 templates.env.globals["ALL"] = timetrack.ALL
 
@@ -394,7 +404,7 @@ def home(request: Request, day: str | None = None):
                 if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
                 else None
             )
-            before = work.is_standup_day(today, db, chosen) and now < work.cutoff(today)
+            before = work.is_standup_day(today, db, chosen) and now < work.cutoff(today, db, chosen)
             focus_ids = {t["tracker_id"] for t in focus}
             c = {
                 "name": chosen,
@@ -601,11 +611,14 @@ async def client_setup(request: Request):
             elif f.get("standup") == "set":
                 days = [d for d in service.WEEKDAYS if f.get(f"day_{d}")]
                 every = 2 if f.get("every") == "2" else 1
+                time = (f.get("time") or "").strip() or None
                 try:
                     start = date.fromisoformat(f["start"]) if f.get("start") else None
                 except ValueError:
                     raise service.WriteRefused("The start date reads YYYY-MM-DD.") from None
-                service.set_standup_days(db, name, days, source="board", every=every, start=start)
+                service.set_standup_days(
+                    db, name, days, source="board", every=every, start=start, time=time
+                )
         note = "Saved."
     except service.WriteRefused as e:
         note = str(e)
