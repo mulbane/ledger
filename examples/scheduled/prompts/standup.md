@@ -11,13 +11,22 @@ The notes are spoken at the meeting, so what's said out loud must take 20 to 30 
 2. If you can read the issue tracker or the code host (pull requests and their reviews), check
    the tickets that moved, are in progress or blocked for anything the updates miss. Read only.
 3. Write:
-   - Wins: at most 2 lines, the biggest first.
-   - Yesterday (or "Since ..." for a weekly standup): at most 2 lines, only what isn't a win.
-   - Today: at most 2 lines.
+   - Wins: at most 3 lines, the biggest first.
+   - Yesterday (or "Since ..." for a weekly standup): at most 3 lines, only what isn't a win.
+   - Today: at most 3 lines.
    - Blockers: at most 2 lines, each with what it waits on (a role, not a name), or "None."
-   - Details: short facts for questions, not spoken (ticket and pull request numbers, figures).
-   Each spoken line is one plain sentence of at most 15 words. Say each thing once. No ticket
-   ids or numbers in the spoken lines. No people's names, hostnames, account IDs or secrets.
+   - Details: short facts for questions, not spoken (pull request numbers, figures, what a
+     reviewer asked and how it was answered).
+
+   Every spoken line has two parts: the concrete action or result, in bold, then one short
+   clause saying what it is or why it matters, so someone hearing it cold understands it. Not a
+   bare label, not a paragraph. For example:
+   - **Ship the ACME-42 fix for double charges.** Refreshing the checkout page billed people twice.
+   - **Retry failed webhooks with a back-off.** So a partner's outage doesn't lose orders.
+   - **Ask the data team about the old export.** Two reports still read it, and it's due to go.
+
+   A ticket id goes in a spoken line only when that ticket is the thing being done, as in the
+   first example. Say each thing once. No people's names, hostnames, account IDs or secrets.
 4. Save with `save_standup` (client `{client}`, today's date), unless this is a PREVIEW.
 5. Change nothing else, anywhere: no comments, posts, handoffs or edits.
 

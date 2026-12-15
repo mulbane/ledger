@@ -4,6 +4,9 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+- The example standup prompt (`examples/scheduled`) writes each spoken line as the action or
+  result, then one short clause of what or why, instead of a bare 15-word sentence.
+
 ## 0.2.7
 
 - Two ticket states (#50): `approved` (its PR is approved and checks pass; Today puts it first
