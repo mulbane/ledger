@@ -4,6 +4,10 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.2.8
+
+- A standup draft with nothing in it (no wins, moves, plans or blockers) is no longer saved as
+  the day's notes at the cutoff.
 - The example standup prompt (`examples/scheduled`) writes each spoken line as the action or
   result, then one short clause of what or why, instead of a bare 15-word sentence.
 

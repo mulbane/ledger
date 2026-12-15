@@ -678,3 +678,24 @@ def test_shortened_titles_cut_at_a_comma():
     assert short_title("Prod login nodes: shared host keys, node names and certs") == (
         "Prod login nodes: shared host keys"
     )
+
+
+def test_an_empty_draft_is_not_saved_at_the_cutoff(s):
+    """A client with a standup but nothing to say (no wins, moves, plans or blockers) keeps a
+    live draft past the cutoff instead of saving notes that only say "None."."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from ledger import service, work
+    from ledger.db import session
+
+    tz = ZoneInfo(s.timezone)
+    monday = datetime.now(tz).date()
+    monday -= timedelta(days=monday.weekday())
+    after_cutoff = datetime.combine(monday, datetime.min.time(), tzinfo=tz).replace(hour=15)
+    with session() as db:
+        service.add_project(db, "site", client="Home Lab", dirs=["site"])
+        service.set_standup_days(db, "Home Lab", ["mon"], source="test")
+        db.commit()
+        assert work.has_standup(db, "Home Lab")
+        assert work.todays_notes(db, "Home Lab", after_cutoff)["state"] == "draft"

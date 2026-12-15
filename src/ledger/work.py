@@ -896,7 +896,12 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
         return {"state": "saved", "notes": saved}
     d = draft(db, name, today)
     standup_day = is_standup_day(today, db, name) and has_standup(db, name)
-    if standup_day and now >= cutoff(today) and settings().free_text("standup_notes"):
+    # A draft with nothing in it (no wins, no moves, nothing planned, nothing blocked) isn't
+    # saved: there was nothing to say.
+    said = any((d.get(k) or "").strip() for k in ("wins", "yesterday", "today")) or (
+        (d.get("blockers") or "").strip() not in ("", "None.")
+    )
+    if standup_day and said and now >= cutoff(today) and settings().free_text("standup_notes"):
         n = StandupNote(
             client=name,
             day=today,
