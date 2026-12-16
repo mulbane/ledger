@@ -305,7 +305,15 @@ def build(*, trusted: bool = False) -> MCPServer:
         day was already entered. Before entering it, settle `to_settle` with the user:
         `possible` time (keep or drop: settle_possible), `without_ticket` rows (give them a
         ticket: correct_time) and proposals (kept or dropped on the Time page). Ask about `gaps`
-        (meetings or work outside a session?) and `unassigned_folders` too; they don't block."""
+        (meetings or work outside a session?) and `unassigned_folders` too; they don't block.
+
+        The daily check, in one pass: for each `possible` block, look at what was asked around
+        `last_activity_before` and `first_activity_after` in the session's own log, and for each
+        row with `ticket_from` "branch", whether that work was really that ticket. Show the user
+        ONE list with a suggestion per item (keep, drop, or move to another ticket), then apply
+        every answer at once with settle_day. A row's `worked` is when its minutes fell: a row
+        billed 16:45-17:00 that worked 16:50-17:05 already covers work at 17:02, so never add
+        time for it again."""
 
         def fn(db):
             d = _date.fromisoformat(date) if date else _today()
@@ -313,6 +321,27 @@ def build(*, trusted: bool = False) -> MCPServer:
             view = timetrack.day(db, name, d)
             ids = [p.id for p in view["projects"]]
             return timetrack.for_session(view, work.titles(db, ids))
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def settle_day(ctx: Context, client: str, date: str, decisions: list[dict]) -> str:
+        """Apply the day's check in one go, once the user has said yes to the list. Each
+        decision is one of:
+          {"possible": "<id from time_day>", "keep": true|false, "ticket": "ABC-1" (optional)}
+          {"project": "...", "start": ISO, "end": ISO, "ticket": "...", "note": "..."}  (a
+            correction: replaces what was computed there, e.g. moving a stretch to its ticket)
+          {"start": ISO, "end": ISO, "not_billable": "why"}
+        ISO times with the timezone. All or nothing: if one is refused, none is applied."""
+
+        def fn(db):
+            return timetrack.settle_day(
+                db,
+                service.client_name(db, client),
+                _date.fromisoformat(date),
+                decisions,
+                source="mcp",
+            )
 
         return run(ctx, fn)
 

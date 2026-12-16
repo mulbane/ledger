@@ -4,6 +4,24 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.0
+
+Checking a day takes one list and one yes.
+
+- **`settle_day`** (MCP): the day's answers in one call: keep or drop possible time, move a
+  stretch to its ticket, mark time not billable. All or nothing.
+- **Possible time stays put.** Its id says which stretch it is, so it still works after the day
+  is reloaded, and a dropped stretch stays dropped even when counted time around it changes.
+- **Evidence with each possible block:** the last activity before it, the first after it, how
+  long it was quiet, and its own prompts (not the whole session's).
+- **Rows say where their ticket came from** (`ticket_from`: the branch, or entered) and when
+  their minutes really fell (`worked`), on the Time page and in `time_day`.
+- **Each prompt and reply counts once.** The live hook and the import recorded each one twice;
+  totals don't change (checked on real days), counts and evidence do.
+- The Today card says "Last worked on today at 7:28pm" (it read "Last worked on, 7:28pm").
+- Docs: checking a day every day, with the week view as the backstop. The session instructions
+  (`ledger connect`) describe the same check.
+
 ## 0.2.9
 
 - Each client can have its own meeting time (Standup card ⚙, or `ledger client standup NAME --days … --time 09:00`): the

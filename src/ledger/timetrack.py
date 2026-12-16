@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -206,6 +207,24 @@ def _carry_before(db: Session, client: str, d: date) -> float:
     return running
 
 
+#: The live hook and the import record the same prompt or reply a moment apart.
+SAME_EVENT = timedelta(seconds=5)
+
+
+def unique_events(events) -> list:
+    """Each prompt and finished reply once: the live hook's record and the import's record of
+    the same one (same session and kind, seconds apart) count as one, the earlier kept."""
+    out: list = []
+    last: dict = {}
+    for e in sorted(events, key=lambda e: (e.session_id, e.event, e.at)):
+        k = (e.session_id, e.event)
+        if k in last and e.at - last[k] <= SAME_EVENT:
+            continue
+        last[k] = e.at
+        out.append(e)
+    return sorted(out, key=lambda e: e.at)
+
+
 def day_own(db: Session, client: str | None, d: date, carry: float | None = None) -> dict:
     """One client's own day, without the clients that are part of it: what goes into its time
     tracker. With the client's `round_carry` on, rounding leftovers from earlier days of the week
@@ -216,7 +235,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     ids = {p.id for p in mine}
     names = {p.id: p.name for p in mine}
     clients = {p.id: p.client or NO_CLIENT for p in mine}
-    events = list(
+    events = unique_events(
         db.scalars(
             select(ActivityEvent).where(
                 ActivityEvent.at >= start - timedelta(hours=1), ActivityEvent.at < end
@@ -328,6 +347,12 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
                     break
     rows.sort(key=lambda r: r["start"])
     mine_events = [e for e in events if e.project_id in ids]
+    for r in rows:
+        # Computed time takes its ticket from the branch that was checked out, which may not be
+        # what the work was (a review of someone else's PR, an unrelated fix): worth checking.
+        r["ticket_from"] = "entered" if r["kind"] == "entry" else "branch"
+        r.setdefault("worked_start", r["start"])
+        r.setdefault("worked_end", r["end"])
     for r in rows:  # time without a ticket: say which branch it came from, when that's safe to say
         if r["kind"] == "computed" and not r["tracker_id"]:
             labels = [
@@ -414,39 +439,93 @@ def _possible(db, d, events, rows, entries, names, start, end, raw=()) -> list[d
         max_gap=timedelta(minutes=s.possible_gap_minutes),
         step=s.round_minutes,
     )
-    gone = set(_dismissed(db, d))
+    # What was dropped stays dropped, whatever shape the block takes later: each drop is a
+    # stretch of time (its id), cut out of any possible time of that project it overlaps.
+    gone: dict[int, list[tuple]] = {}
+    for key in _dismissed(db, d):
+        parsed = _parse_possible(key)
+        if parsed:
+            gone.setdefault(parsed[2], []).append((parsed[0], parsed[1]))
+    q = timedelta(minutes=s.round_minutes)
+    by_project: dict[int, list] = {}
+    for e in events:
+        by_project.setdefault(e.project_id, []).append(e)
     out = []
     for p in found:
         pid, tid = p["key"]
-        key = f"{int(p['start'].timestamp())}-{int(p['end'].timestamp())}-{pid}"
-        if key in gone:
-            continue
-        out.append(
-            {
-                "id": key,
-                "project": names[pid],
-                "project_id": pid,
-                "tracker_id": tid,
-                "start": p["start"],
-                "end": p["end"],
-                "minutes": (p["end"] - p["start"]).total_seconds() / 60,
-                "prompts": p["prompts"],
-            }
-        )
+        for piece in subtract([Block(p["key"], p["start"], p["end"])], gone.get(pid, [])):
+            if piece.end - piece.start < q:
+                continue
+            mine = by_project.get(pid, [])
+            before = max((e.at for e in mine if e.at <= piece.start), default=None)
+            after = min((e.at for e in mine if e.at >= piece.end), default=None)
+            inside = sorted(e.at for e in mine if piece.start < e.at < piece.end)
+            marks = [x for x in [before, *inside, after] if x is not None]
+            quiet = max(
+                ((b2 - a2).total_seconds() / 60 for a2, b2 in pairwise(marks)),
+                default=(piece.end - piece.start).total_seconds() / 60,
+            )
+            out.append(
+                {
+                    "id": _possible_id(piece.start, piece.end, pid),
+                    "project": names[pid],
+                    "project_id": pid,
+                    "tracker_id": tid,
+                    "start": piece.start,
+                    "end": piece.end,
+                    "minutes": (piece.end - piece.start).total_seconds() / 60,
+                    # Its own prompts, not the whole session's.
+                    "prompts": sum(
+                        1 for e in mine if e.event == "prompt" and piece.start <= e.at < piece.end
+                    ),
+                    # What to decide from: the last activity before it, the first after it,
+                    # and the longest quiet stretch in between (minutes).
+                    "before": before,
+                    "after": after,
+                    "quiet_minutes": round(quiet),
+                }
+            )
     return out
+
+
+def _possible_id(start: datetime, end: datetime, project_id: int) -> str:
+    return f"{int(start.timestamp())}-{int(end.timestamp())}-{project_id}"
+
+
+def _parse_possible(key: str) -> tuple[datetime, datetime, int] | None:
+    """A possible block's id says what it covers (start-end-project), so it stays usable after
+    the day changes around it."""
+    try:
+        a, b, pid = (int(x) for x in str(key).split("-"))
+    except ValueError:
+        return None
+    return datetime.fromtimestamp(a, UTC), datetime.fromtimestamp(b, UTC), pid
 
 
 def settle_possible(
     db: Session, client: str | None, d: date, key: str, keep: bool, tracker_id: str | None = None
 ) -> str:
     """Keep possible time (as time entered by hand, with its ticket or another) or drop it (it
-    won't be suggested again). Returns what was done."""
-    found = {p["id"]: p for p in day(db, client, d)["possible"]}
-    p = found.get(key)
-    if p is None:
-        raise WriteRefused("That possible time isn't there any more: reload the day.")
+    won't be suggested again, even if the day's time changes around it). The id says which
+    stretch it is, so it works even after the day was reloaded. Returns what was done."""
+    parsed = _parse_possible(key)
+    start, end = day_bounds(d)
+    if not parsed or not (start <= parsed[0] < parsed[1] <= end):
+        raise WriteRefused(
+            f"{key!r} isn't possible time on {d.isoformat()}: use an id time_day gave."
+        )
+    a, b, pid = parsed
+    mine = {p.id: p for p in _mine(db, client)}
+    if pid not in mine:
+        raise WriteRefused(f"{key!r} isn't {client}'s time.")
     if keep:
-        add_entry(db, p["project"], p["start"], p["end"], tracker_id or p["tracker_id"], None)
+        ticket = tracker_id
+        if not ticket:
+            for p in day(db, client, d)["possible"]:
+                if p["project_id"] == pid and p["start"] < b and a < p["end"]:
+                    ticket = p["tracker_id"]
+                    break
+        add_entry(db, mine[pid].name, a, b, ticket, None)
         return "kept"
     row = db.get(Meta, _dismissed_key(d))
     gone = [*_dismissed(db, d), key]
@@ -455,6 +534,48 @@ def settle_possible(
     else:
         row.value = json.dumps(gone)
     return "dropped"
+
+
+def settle_day(db: Session, client: str, d: date, decisions: list[dict], *, source: str) -> dict:
+    """The day's check in one go, after the user's OK: each decision is one of
+      {"possible": id, "keep": true|false, "ticket": optional}  keep or drop possible time;
+      {"project", "start", "end", "ticket"?, "note"?}            correct a stretch (ISO times);
+      {"start", "end", "not_billable": reason}                   not billable.
+    All or nothing: if one is refused, none is applied."""
+    if not decisions:
+        raise WriteRefused("Nothing to settle: send the decisions.")
+    done = {"kept": 0, "dropped": 0, "corrected": 0, "not_billable": 0}
+    for i, x in enumerate(decisions, 1):
+        try:
+            if "possible" in x:
+                r = settle_possible(
+                    db, client, d, x["possible"], bool(x.get("keep")), x.get("ticket") or None
+                )
+                done[r] += 1
+            elif x.get("not_billable"):
+                exclude(
+                    db,
+                    client,
+                    datetime.fromisoformat(x["start"]),
+                    datetime.fromisoformat(x["end"]),
+                    x["not_billable"],
+                )
+                done["not_billable"] += 1
+            else:
+                add_entry(
+                    db,
+                    x["project"],
+                    datetime.fromisoformat(x["start"]),
+                    datetime.fromisoformat(x["end"]),
+                    x.get("ticket") or None,
+                    x.get("note") or None,
+                )
+                done["corrected"] += 1
+            db.flush()
+        except (KeyError, ValueError, LookupError, WriteRefused) as e:
+            raise WriteRefused(f"Decision {i} wasn't applied, so none were: {e}") from None
+    log(db, source, "settle day", None, f"{client} {d.isoformat()}: {done}")
+    return done
 
 
 def to_settle(view: dict) -> dict:
@@ -811,6 +932,14 @@ def for_session(view: dict, titles: dict | None = None) -> dict:
                 ),
                 # Hand-entered rows can be removed with remove_time(id); computed ones can't.
                 "id": r.get("id"),
+                # "branch": the ticket is the checked-out branch's; check it against what the
+                # work was. "entered": a person or session gave it.
+                "ticket_from": r.get("ticket_from", "branch" if not r.get("id") else "entered"),
+                # When the minutes really fell (billed rows sit on whole steps).
+                "worked": (
+                    f"{r.get('worked_start', r['start']).astimezone(tz):%H:%M}"
+                    f"-{r.get('worked_end', r['end']).astimezone(tz):%H:%M}"
+                ),
             }
             for r in view["rows"]
         ],
@@ -845,6 +974,15 @@ def for_session(view: dict, titles: dict | None = None) -> dict:
                 "project": p["project"],
                 "ticket": p["tracker_id"],
                 "prompts": p["prompts"],
+                # To decide from: the last activity before, the first after, and how long it
+                # was quiet. Look up what was asked around those times in the session's log.
+                "last_activity_before": p["before"].astimezone(tz).strftime("%H:%M")
+                if p.get("before")
+                else None,
+                "first_activity_after": p["after"].astimezone(tz).strftime("%H:%M")
+                if p.get("after")
+                else None,
+                "quiet_minutes": p.get("quiet_minutes"),
             }
             for p in view["possible"]
         ],

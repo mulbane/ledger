@@ -153,6 +153,7 @@ def test_mcp_over_http_needs_a_token_and_records_handoffs(board):
         "set_next_step",
         "standup",
         "save_standup",
+        "settle_day",
         "record_decision",
         "mark_posted",
         "drop_decision",

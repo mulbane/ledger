@@ -23,7 +23,22 @@ So quick questions with long gaps between them (you're reading, testing or revie
 while the session waits) count for very little. When prompts were no more than
 `possible_gap_minutes` apart but little was counted, the Time page shows that stretch as
 **possible time**: keep it, with its ticket or another, or drop it. Nothing counts until you
-keep it, and a dropped one isn't suggested again.
+keep it, and a dropped one isn't suggested again, even if the day's time changes around it. Each
+one says what to decide from: the last activity before it, the next after it, and how long it
+was quiet.
+
+**Where a row's ticket comes from.** Counted time takes its ticket from the branch that was
+checked out, which isn't always what the work was (reviewing someone else's pull request,
+a quick unrelated fix). Those rows say "ticket from the branch"; check them when you check the
+day. A billed row sits on whole steps, so it also says when its minutes really fell ("worked
+4:50–5:05pm" on a 4:45–5:00 row): that work is already counted.
+
+**Checking a day, every day.** Ask a connected session to check the day before it's entered:
+it reads `time_day`, looks up what you were doing around each uncertain stretch and each
+branch-only row in its own session log, and shows you one list with a suggestion for each (keep,
+drop, or move to another ticket). Say yes, or fix what's wrong, and it applies the lot at once
+(`settle_day`). The week view is the backstop: it shows any day not entered yet, or changed
+since it was entered.
 
 Time on a branch without a ticket (say `dev`) shows as **No ticket · on `dev`**. Only common base
 branch names are kept (`main`, `dev`, `develop`…); any other branch without a ticket shows as

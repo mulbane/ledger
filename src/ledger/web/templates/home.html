@@ -55,7 +55,7 @@
 {% else %}
 <section class="card">
   {% if c.now %}<div class="now">
-    <div>{% if c.now.active %}<span class="live"></span><span class="why">Now</span>{% else %}<span class="why">Last worked on, {% if c.now.at.astimezone(tz).date() == today %}{{ c.now.at|clock }}{% else %}{{ c.now.at|when }}{% endif %}</span>{% endif %}
+    <div>{% if c.now.active %}<span class="live"></span><span class="why">Now</span>{% else %}<span class="why">Last worked on {% if c.now.at.astimezone(tz).date() == today %}today at {{ c.now.at|clock }}{% else %}{{ c.now.at|when }}{% endif %}</span>{% endif %}
       <div class="big">{{ ticket(c.now.tracker_id, c.now.title or (None if c.now.tracker_id else c.now.project)) }}</div>
       {% if c.now.tracker_id or c.now.title %}<span class="why">{{ c.now.project }}</span>{% endif %}</div>
     <div class="why">{% if c.now.today %}{{ hm(c.now.today) }} on it today{% elif c.now.active %}just started{% endif %}</div>

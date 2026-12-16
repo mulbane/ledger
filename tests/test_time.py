@@ -404,8 +404,9 @@ def test_dropped_possible_time_stays_dropped(s):
         (p,) = timetrack.day(db, "Acme Robotics", d)["possible"]
         assert timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=False) == "dropped"
         assert timetrack.day(db, "Acme Robotics", d)["possible"] == []
-        with pytest.raises(service.WriteRefused, match="isn't there any more"):
-            timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=True)
+        # An id says what it covers, so it works after a reload; only a made-up one is refused.
+        with pytest.raises(service.WriteRefused, match="isn't possible time"):
+            timetrack.settle_possible(db, "Acme Robotics", d, "not-an-id", keep=True)
 
 
 def test_adding_a_project_claims_time_already_in_its_folders(s):
@@ -976,3 +977,113 @@ def test_carry_works_from_what_was_billed(s):
         assert tue["minutes"] == 60, "nothing carried from the copied day"
         mon = timetrack.day(db, "Acme Robotics", monday)
         assert mon["minutes"] == 150 and not mon["entered"]["changed"]
+
+
+def _session_burst(
+    db, d, tz, minutes, *, project_dir="billing-api", branch="feature/abc-7-retries"
+):
+    """Prompts and replies at 9:00 + each of `minutes`, each recorded twice (the live hook and
+    the import record the same one a moment apart)."""
+    for m in minutes:
+        t = datetime(d.year, d.month, d.day, 9, 0, tzinfo=tz) + timedelta(minutes=m)
+        for lag in (timedelta(0), timedelta(milliseconds=300)):
+            timetrack.record(
+                db, dir=project_dir, branch=branch, session_id="s", event="prompt", at=t + lag
+            )
+            timetrack.record(
+                db,
+                dir=project_dir,
+                branch=branch,
+                session_id="s",
+                event="stop",
+                at=t + timedelta(seconds=40) + lag,
+            )
+
+
+def test_each_prompt_counts_once_and_rows_say_when_they_were_worked(s):
+    """The live hook and the import record the same prompt a moment apart: it's one prompt.
+    A billed row on whole steps says when its minutes really fell, and that its ticket came
+    from the branch."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        _session_burst(db, d, tz, [50, 53, 56, 59, 62, 65])  # 9:50 to 10:05
+        db.commit()
+        v = timetrack.day(db, "Acme Robotics", d)
+        (r,) = v["rows"]
+        assert r["minutes"] == 15 and r["ticket_from"] == "branch"
+        assert r["worked_start"].astimezone(tz).strftime("%H:%M") == "09:50"
+        assert r["worked_end"].astimezone(tz).strftime("%H:%M") == "10:05"
+        out = timetrack.for_session(v)["rows"][0]
+        assert out["worked"] == "09:50-10:05" and out["ticket_from"] == "branch"
+
+    class E:
+        def __init__(self, sec):
+            self.session_id, self.event, self.at = "s", "prompt", datetime(2026, 1, 1, 9, 0, sec)
+
+    assert len(timetrack.unique_events([E(0), E(1), E(30)])) == 2
+
+
+def test_possible_time_has_evidence_and_a_drop_survives_changes_around_it(s):
+    """A possible block says what to decide from (activity before and after, how long it was
+    quiet, its own prompts), and once dropped it stays dropped even when counted time around it
+    changes and the block would be cut differently."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        _session_burst(db, d, tz, [0, 25, 50])
+        db.commit()
+        (p,) = timetrack.day(db, "Acme Robotics", d)["possible"]
+        assert p["prompts"] >= 1 and p["quiet_minutes"] >= 20 and p["before"]
+        ev = timetrack.for_session(timetrack.day(db, "Acme Robotics", d))["possible"][0]
+        assert ev["last_activity_before"] and ev["quiet_minutes"] == p["quiet_minutes"]
+        assert timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=False) == "dropped"
+        # Counted time changes next to it: what was dropped doesn't come back in a new shape.
+        nine = datetime(d.year, d.month, d.day, 9, 0, tzinfo=tz)
+        timetrack.add_entry(db, "billing-api", nine, nine + timedelta(minutes=15), "ABC-7")
+        db.commit()
+        assert timetrack.day(db, "Acme Robotics", d)["possible"] == []
+
+
+def test_settle_day_applies_every_answer_or_none(s):
+    """The day's check in one call: keep possible time, move a stretch to its ticket, mark one
+    not billable. One bad decision and nothing is applied."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    nine = datetime(d.year, d.month, d.day, 9, 0, tzinfo=tz)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        _session_burst(db, d, tz, [0, 25, 50])
+        db.commit()
+        (p,) = timetrack.day(db, "Acme Robotics", d)["possible"]
+    bad = [
+        {"possible": p["id"], "keep": True},
+        {"project": "no-such-project", "start": nine.isoformat(), "end": nine.isoformat()},
+    ]
+    with pytest.raises(service.WriteRefused, match="none were"), session() as db:
+        timetrack.settle_day(db, "Acme Robotics", d, bad, source="test")
+    with session() as db:
+        assert len(timetrack.day(db, "Acme Robotics", d)["possible"]) == 1, "nothing applied"
+        done = timetrack.settle_day(
+            db,
+            "Acme Robotics",
+            d,
+            [
+                {"possible": p["id"], "keep": True, "ticket": "ABC-8"},
+                {
+                    "project": "billing-api",
+                    "start": (nine + timedelta(hours=3)).isoformat(),
+                    "end": (nine + timedelta(hours=3, minutes=15)).isoformat(),
+                    "ticket": "ABC-9",
+                },
+                {
+                    "start": (nine + timedelta(hours=4)).isoformat(),
+                    "end": (nine + timedelta(hours=4, minutes=15)).isoformat(),
+                    "not_billable": "Personal errand",
+                },
+            ],
+            source="test",
+        )
+    assert done == {"kept": 1, "dropped": 0, "corrected": 1, "not_billable": 1}

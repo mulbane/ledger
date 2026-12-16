@@ -16,9 +16,13 @@ ids, states and short next steps. The ticket's detail stays in the tracker.
 - When I decide something that has to go on the tracker: `record_decision` in that same turn,
   then `mark_posted` once it's posted.
 - A question I should take into a conversation: `record_question`, with who to ask as a role.
-- Entering a day's time into the tracker: check what Ledger wasn't sure about (`time_day`'s
-  possible time) against the session logs first, ask me only what they can't answer, then enter
-  it and `mark_entered`. For a day already in the tracker, `mark_entered` with its `entries`.
+- Checking a day's time (every day, before it's entered): from `time_day`, check each `possible`
+  block and each row with `ticket_from` "branch" against the session logs (what was asked around
+  those times). Show me ONE list with a suggestion per item (keep, drop, or move to a ticket),
+  then apply my answers in one `settle_day`. A row's `worked` span is already counted: never add
+  time for it again. Then enter the day and `mark_entered`; for a day already in the tracker,
+  `mark_entered` with its `entries`. On Fridays, `time_week` too: any day not entered, or changed
+  since, gets the same check.
 - Standup: call `standup` with the client, write it from the facts and the tracker, show it to me,
   and save it with `save_standup` only after I approve it.
 - Never put secrets, credentials, account numbers, people's names or code into Ledger.

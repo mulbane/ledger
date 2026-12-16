@@ -405,7 +405,18 @@ def round_day(
             s = min(s, until - timedelta(minutes=n * step))
         if out and s < out[-1]["end"]:
             s = out[-1]["end"]
-        out.append({**run, "start": s, "end": s + timedelta(minutes=n * step), "minutes": n * step})
+        out.append(
+            {
+                **run,
+                # When the work really was: a billed row sits on whole steps, which may not be
+                # where its minutes fell (4:50-5:05 is billed as 4:45-5:00).
+                "worked_start": run["start"],
+                "worked_end": run["end"],
+                "start": s,
+                "end": s + timedelta(minutes=n * step),
+                "minutes": n * step,
+            }
+        )
     if until is not None:
         limit = until
         for item in reversed(out):
