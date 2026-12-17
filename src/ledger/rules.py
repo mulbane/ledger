@@ -510,3 +510,89 @@ def about(minutes: float) -> str:
     halves = round(minutes / 30) / 2
     whole = int(halves)
     return f"about {whole}{'½' if halves - whole else ''} hour{'s' if halves > 1 else ''}"
+
+
+# Verbs a ticket title often starts with ("Enable SSH for admins"): said as what you were doing
+# ("worked on enabling SSH for admins"), not "worked on enable".
+_TITLE_VERBS = {
+    "add",
+    "allow",
+    "automate",
+    "build",
+    "change",
+    "check",
+    "clean",
+    "configure",
+    "connect",
+    "create",
+    "debug",
+    "deploy",
+    "document",
+    "enable",
+    "ensure",
+    "expose",
+    "fix",
+    "get",
+    "give",
+    "handle",
+    "implement",
+    "improve",
+    "install",
+    "investigate",
+    "keep",
+    "let",
+    "list",
+    "make",
+    "merge",
+    "migrate",
+    "move",
+    "open",
+    "prevent",
+    "protect",
+    "recreate",
+    "refactor",
+    "remove",
+    "rename",
+    "replace",
+    "retry",
+    "review",
+    "rotate",
+    "run",
+    "send",
+    "set",
+    "ship",
+    "show",
+    "split",
+    "stop",
+    "support",
+    "test",
+    "track",
+    "update",
+    "upgrade",
+    "use",
+    "verify",
+    "write",
+}
+
+
+def _ing(verb: str) -> str:
+    if verb in ("set", "get", "let", "run", "stop", "ship", "split"):
+        return verb + verb[-1] + "ing"
+    if verb.endswith("ie"):
+        return verb[:-2] + "ying"
+    if verb.endswith("e") and not verb.endswith(("ee", "ye")):
+        return verb[:-1] + "ing"
+    return verb + "ing"
+
+
+def as_doing(title: str) -> str:
+    """A ticket title as what you were doing: "Enable SSH over SSM" -> "enabling SSH over SSM".
+    A title that doesn't start with a verb stays as written ("Okta sync fills groups")."""
+    if not title:
+        return title
+    first, _, rest = title.partition(" ")
+    word = first.lower()
+    plain = first[:1].isupper() and (len(first) == 1 or first[1:2].islower())
+    if word in _TITLE_VERBS and plain:
+        return _ing(word) + (" " + rest if rest else "")
+    return title  # its first word may be a name ("Okta sync"): left as written

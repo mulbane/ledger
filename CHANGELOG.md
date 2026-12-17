@@ -4,6 +4,13 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.2
+
+- The standup draft reads better: a title that starts with a verb is said as what you were doing
+  ("worked on enabling retries", not "worked on enable retries"); a blocked ticket says why it
+  was blocked (the update given when it became blocked), not a later update about something
+  else; the notes for questions have one clean sentence per ticket.
+
 ## 0.3.1
 
 - **Standups summarize the day.** The built-in draft says what the day was about overall (what

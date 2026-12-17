@@ -76,3 +76,15 @@ def test_shortened_titles_and_lines_never_stop_mid_phrase():
         "reaches the invoice service."
     )
     assert first_clause("Keep going on the offline cache") == "Keep going on the offline cache."
+
+
+def test_a_title_said_as_what_you_were_doing():
+    from ledger.rules import as_doing
+
+    assert as_doing("Enable SSH over SSM for admins") == "enabling SSH over SSM for admins"
+    assert as_doing("Recreate prod from the repo") == "recreating prod from the repo"
+    assert as_doing("Set up CI") == "setting up CI"
+    assert as_doing("Protect release packages") == "protecting release packages"
+    assert as_doing("Production deploy") == "Production deploy"
+    assert as_doing("Okta sync fills groups") == "Okta sync fills groups"
+    assert as_doing("CI release install") == "CI release install"

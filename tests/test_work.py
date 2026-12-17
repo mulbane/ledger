@@ -451,7 +451,7 @@ def test_the_standup_names_the_tickets_with_the_most_time_yesterday(s):
     with session() as db:
         out = work.draft(db, "acme robotics", d + timedelta(days=1))
     assert out["yesterday"] == (
-        "**Most of yesterday went to production deploy.** I also worked on ABC-2."
+        "**Most of yesterday went to Production deploy.** I also worked on ABC-2."
     )
     assert "ABC-1 Production deploy: in progress; about 3 hours" in out["details"]
     assert out["details"].splitlines()[-1].startswith("Time: about 4 hours in all"), out["details"]
@@ -747,3 +747,63 @@ def test_a_client_meeting_time_is_its_cutoff(s):
         assert n["state"] == "frozen" and n["notes"].saved_by == "ledger (draft at 09:00)"
         with pytest.raises(service.WriteRefused):
             service.set_standup_days(db, "Acme Robotics", ["mon"], source="test", time="25:00")
+
+
+def test_the_draft_says_why_a_ticket_is_blocked_and_reads_cleanly(s):
+    """A blocked ticket's line is why it was blocked (said when it became blocked), not a later
+    update about something else; titles read as what was being done; the notes for questions
+    have one clean sentence per ticket."""
+    from ledger import timetrack
+
+    tz = _tz(s)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+
+    def at(h):
+        return datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-1",
+            state="in progress",
+            source="x",
+            title="Enable retries for webhooks",
+            at=d.isoformat(),
+            update="Retries work on staging.",
+            next_step="Open the PR.",
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-2",
+            state="blocked",
+            source="x",
+            title="Invoice rounding",
+            at=(at(10)).isoformat(),
+            update="Waiting on finance to choose the rule",
+        )
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-2",
+            state="blocked",
+            source="x",
+            at=(at(15)).isoformat(),
+            update="Finance said maybe next week",
+        )
+        timetrack.add_entry(db, "billing-api", at(9), at(12), "ABC-1")
+    with session() as db:
+        out = work.draft(db, "acme robotics", d + timedelta(days=1))
+    assert out["yesterday"].startswith(
+        "**Most of yesterday went to enabling retries for webhooks.**"
+    )
+    assert out["blockers"] == "**Invoice rounding.** Waiting on finance to choose the rule."
+    assert "blocked on: Waiting on finance to choose the rule" in out["details"]
+    assert ".;" not in out["details"] and ".." not in out["details"], out["details"]
+    line = (
+        "ABC-1 Enable retries for webhooks: in progress; about 3 hours; "
+        "Retries work on staging; next: open the PR."
+    )
+    assert line in out["details"], out["details"]

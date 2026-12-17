@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import Decision, Handoff, Project, Question, StandupNote, Ticket
-from .rules import MERGED_INTO_PARENT, about, first_clause, short_title
+from .rules import MERGED_INTO_PARENT, about, as_doing, first_clause, short_title
 from .service import (
     WriteRefused,
     check_cap,
@@ -782,7 +782,8 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
         lead_key = top[0]
         what = sentence(info(*lead_key).get("update"))
         yesterday.append(
-            f"**Most of {when} went to {lower(title(*lead_key))}.**" + (f" {what}" if what else "")
+            f"**Most of {when} went to {as_doing(title(*lead_key))}.**"
+            + (f" {what}" if what else "")
         )
     elif facts["moved"]:
         # No time recorded: lead with what changed most (done or sent to review first).
@@ -804,7 +805,7 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     for k in [*others, *done][: s.standup_yesterday]:
         state = moved.get(k, {}).get("to")
         also.append(
-            lower(title(*k))
+            as_doing(title(*k))
             + (f" ({SPOKEN.get(state, state)})" if state in ("done", "in review") else "")
         )
     if also:
@@ -841,11 +842,38 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
         if len(plan) > 1:
             today_line.append(f"Then {lower(title(plan[1]['project'], plan[1]['tracker_id']))}.")
 
+    # Why each blocked ticket is blocked: the update given when it became blocked (later
+    # updates while it stays blocked are often about something else), else the latest one
+    # recorded while blocked.
+    blocked_why: dict = {}
+    for t in tix:
+        if t["state"] != "blocked":
+            continue
+        k = (t["project"], t["tracker_id"])
+        rows = db.scalars(
+            select(Handoff)
+            .where(
+                Handoff.project_id == pid.get(t["project"]), Handoff.tracker_id == t["tracker_id"]
+            )
+            .order_by(Handoff.created_at.desc(), Handoff.id.desc())
+        ).all()
+        run = []
+        for h in rows:
+            if h.state != "blocked":
+                break
+            run.append(h)
+        said = [h.update_line for h in reversed(run) if h.update_line]
+        if said:
+            blocked_why[k] = said[0]
     blockers = []
     for t in tix:
         if t["state"] == "blocked":
-            why = sentence(info(t["project"], t["tracker_id"]).get("update"))
-            blockers.append(f"**{title(t['project'], t['tracker_id'])}.** {why or 'Blocked.'}")
+            k = (t["project"], t["tracker_id"])
+            why = sentence(blocked_why.get(k))
+            if not why:
+                nxt = info(*k).get("next")
+                why = f"Blocked; next: {lower(sentence(nxt))}" if nxt else "Blocked."
+            blockers.append(f"**{title(*k)}.** {why}")
 
     # Notes for questions: every ticket that came up, then the time split and what's open.
     notes = []
@@ -864,16 +892,22 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
             continue
         seen.add(k)
         t, li = by[k], info(*k)
+
+        def clause(text: str) -> str:
+            return first_clause(text).strip().rstrip(".;:")
+
         bits = [t["state"]]
         if spent.get(k):
             bits.append(about(spent[k]))
-        if li.get("update"):
-            bits.append(first_clause(li["update"]))
+        if t["state"] == "blocked" and blocked_why.get(k):
+            bits.append(f"blocked on: {clause(blocked_why[k])}")
+        elif li.get("update"):
+            bits.append(clause(li["update"]))
         if li.get("next"):
-            bits.append(f"next: {first_clause(li['next'])}")
+            bits.append(f"next: {lower(clause(li['next']))}")
         if t.get("parent"):
             bits.append(f"merged into {t['parent']}")
-        notes.append(f"{k[1]} {title(*k)}: " + "; ".join(bits) + ".")
+        notes.append(f"{k[1]} {title(*k)}: " + "; ".join(b for b in bits if b) + ".")
     if ranked:
         total = sum(m for _, m in ranked)
         split = ", ".join(f"{title(*k) if k[1] else k[0]} {about(m)}" for k, m in ranked[:4])
