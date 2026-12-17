@@ -73,10 +73,12 @@
           <span class="meta">{{ t.since|ago(now) }}</span></div>
       {% endfor %}</div>{% else %}<p class="why">Nothing else open.</p>{% endif %}
     </section>
-    {% if c.decisions or c.loose_questions or c.waiting_time or c.unassigned %}<section class="card">
+    {% if c.decisions or c.loose_questions or c.waiting_time or c.unassigned or c.people_waiting %}<section class="card">
       <h2>Needs you</h2>
       <div class="rows">
       {% for d in c.decisions %}<div class="row"><span class="tid">{{ d.tracker_id }}</span><span>Post: {{ d.decision }}</span><span class="meta">{{ d.decided|ago(now) }}</span></div>{% endfor %}
+      {% for x in c.people_waiting %}<div class="row"><span></span><span>Is this right? <strong>{{ x.role }}</strong>{% if x.name %} = {{ x.name }}{% endif %}{% for k, v in x.handles.items() %} · {{ k }}: <code>{{ v }}</code>{% endfor %}
+        <form method="post" action="/clients/people/confirm" style="display:inline-flex;gap:6px;margin-left:6px"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="id" value="{{ x.id }}"><input type="hidden" name="next" value="/?client={{ client|urlencode }}"><button type="submit" name="action" value="keep" class="primary small">Yes, add it</button><button type="submit" name="action" value="drop" class="small">No</button></form></span><span class="meta">suggested</span></div>{% endfor %}
       {% if c.waiting_time %}<div class="row"><span></span><span><a href="/time-week?client={{ client|urlencode }}">{{ c.waiting_time }} time entr{{ "ies" if c.waiting_time != 1 else "y" }} to keep or drop</a></span><span class="meta"></span></div>{% endif %}
       {% if c.unassigned %}<div class="row"><span></span><span><a href="/time?client={{ client|urlencode }}">{{ c.unassigned|length }} folder{{ "s" if c.unassigned|length != 1 }} not matched to a project</a></span><span class="meta"></span></div>{% endif %}
       </div>

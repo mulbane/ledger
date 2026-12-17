@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{# A client's people, for when you haven't worked with someone in a while. Edited in the
+   client's settings (People). #}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}<h1>People</h1><p class="sub">Who's who for {{ client }}: their role, how to reach them on each service, and when they last came up. <a href="#" data-dialog="dlg-client">Edit the list</a>.</p></div>
+{% endblock %}
+{% block body %}
+{% set confirmed = people|selectattr("status", "equalto", "confirmed")|list %}
+{% for x in confirmed %}
+<section class="card">
+  <div class="section-title"><h2>{{ x.name or x.role }}</h2><span class="why">{{ x.role if x.name else "" }}</span></div>
+  {% if x.note %}<p>{{ x.note }}</p>{% endif %}
+  {% if x.handles %}<p class="why">{% for k, v in x.handles.items() %}{{ k }}: <code>{{ v }}</code>{{ " · " if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if x.projects %}<p class="why">Projects: {{ x.projects|join(", ") }}</p>{% endif %}
+  <p class="why">{% if x.last_standup %}Last in your standup notes on {{ x.last_standup.strftime("%b %-d") }}.{% else %}Not in your standup notes yet.{% endif %}{% if x.asks %} {{ x.asks|length }} open question{{ "s" if x.asks|length != 1 }} for them:{% endif %}</p>
+  {% if x.asks %}<ul>{% for q in x.asks %}<li>{{ q.question }}{% if q.tracker_id %} <span class="tid">{{ q.tracker_id }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% else %}
+<section class="card"><p class="why">No one on {{ client }}'s list yet. Add people in <a href="#" data-dialog="dlg-client">its settings</a>, one per line: <code>role = name | slack: @handle | github: handle | note: what they own</code>.{% if settings_on.sessions %} Sessions suggest people as they meet them; you confirm each one.{% endif %}</p></section>
+{% endfor %}
+{% set waiting = people|selectattr("status", "equalto", "pending")|list %}
+{% if waiting %}<section class="card"><h2>Suggested, waiting for you</h2><p class="why">Confirm them under Needs you on the Today page.</p>
+{% for x in waiting %}<p>{{ x.role }}{% if x.name %} = {{ x.name }}{% endif %}{% for k, v in x.handles.items() %} · {{ k }}: <code>{{ v }}</code>{% endfor %}</p>{% endfor %}</section>{% endif %}
+{% endblock %}

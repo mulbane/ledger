@@ -311,48 +311,212 @@ def _hhmm(text: str) -> str:
 
 
 PEOPLE_KEY = "client_people"
+MAX_PEOPLE = 40
+
+
+def _people_raw(db: Session, client: str | None) -> dict:
+    raw = _meta_json(db, PEOPLE_KEY).get((client or "").lower()) or {}
+    listed = raw.get("people") or []
+    if isinstance(listed, dict):  # the first form: {role: name}
+        listed = [
+            {"id": i, "role": r, "name": n, "handles": {}, "status": "confirmed"}
+            for i, (r, n) in enumerate(listed.items(), 1)
+        ]
+    return {
+        "show": bool(raw.get("show")),
+        "sessions": bool(raw.get("sessions")),
+        "people": listed,
+    }
 
 
 def people(db: Session, client: str | None) -> dict:
-    """A client's optional people list: {"show": whether names appear next to roles, "people":
-    {role: name}}. Empty and off unless the user keeps one."""
-    raw = _meta_json(db, PEOPLE_KEY).get((client or "").lower()) or {}
-    return {"show": bool(raw.get("show")), "people": dict(raw.get("people") or {})}
+    """A client's optional people list: {"show": names next to roles in the notes, "sessions":
+    sessions see the list (to tell who's who on GitHub, the tracker…) and may suggest people,
+    "people": [{id, role, name, handles: {service: handle}, status: confirmed | pending}]}.
+    Empty and off unless the user keeps one."""
+    return _people_raw(db, client)
 
 
 def people_shown(db: Session, client: str | None) -> dict[str, str]:
-    """The role -> name pairs to show for a client right now ({} when off or empty)."""
+    """Role -> name to show next to roles right now ({} when off or empty)."""
     p = people(db, client)
-    return p["people"] if p["show"] else {}
+    if not p["show"]:
+        return {}
+    return {x["role"]: x["name"] for x in p["people"] if x["status"] == "confirmed" and x["name"]}
 
 
-def set_people(db: Session, client: str, text: str, show: bool, *, source: str) -> str:
-    """A client's people list from lines of "role = name" (blank to clear), and whether names
-    show next to roles. Names appear only when shown; what's stored in notes stays roles."""
-    name = _spelled(db, client)
-    pairs: dict[str, str] = {}
-    for line in (text or "").splitlines():
-        if not line.strip():
-            continue
-        role, sep, person = line.partition("=")
-        role, person = " ".join(role.split()), " ".join(person.split())
-        if not sep or not role or not person:
-            raise WriteRefused(f"Each line reads role = name: {line.strip()!r}.")
-        check_text("role", role, limit=60)
-        check_text("name", person, limit=60)
-        pairs[role] = person
-    if len(pairs) > 40:
-        raise WriteRefused("At most 40 people per client.")
+def people_for_sessions(db: Session, client: str | None) -> list[dict] | None:
+    """What a session may see: confirmed people with their handles, and suggestions waiting for
+    the user. None when the client hasn't turned this on."""
+    p = people(db, client)
+    if not p["sessions"]:
+        return None
+    return [
+        {
+            **{k: x[k] for k in ("id", "role", "name", "handles", "status")},
+            "note": x.get("note", ""),
+            "projects": x.get("projects", []),
+        }
+        for x in p["people"]
+    ]
+
+
+def _handles(parts: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for part in parts:
+        svc, sep, handle = part.partition(":")
+        svc, handle = " ".join(svc.split()).lower(), handle.strip()
+        if not sep or not svc or not handle:
+            raise WriteRefused(f"A handle reads service: handle, e.g. github: sam-k ({part!r}).")
+        check_text("service", svc, limit=30)
+        check_text("handle", handle, limit=80)
+        out[svc] = handle
+    return out
+
+
+def _save_people(db: Session, name: str, show: bool, sessions: bool, listed: list) -> None:
+    if len(listed) > MAX_PEOPLE:
+        raise WriteRefused(f"At most {MAX_PEOPLE} people per client.")
     table = _meta_json(db, PEOPLE_KEY)
-    if pairs or show:
-        table[name.lower()] = {"show": bool(show and pairs), "people": pairs}
+    if listed or show or sessions:
+        table[name.lower()] = {"show": show, "sessions": sessions, "people": listed}
     else:
         table.pop(name.lower(), None)
     check_cap(db)
     _set_meta_json(db, PEOPLE_KEY, table)
-    log(db, source, "people", None, f"{name}: {len(pairs)} people, names {'on' if show else 'off'}")
+
+
+def set_people(
+    db: Session, client: str, text: str, show: bool, *, sessions: bool = False, source: str
+) -> str:
+    """The user's people list for a client, one per line: "role = name | github: sam-k |
+    linear: sam@example.com" (name and handles optional past the role; blank to clear), with
+    whether names show next to roles and whether sessions see the list. Suggestions waiting
+    for the user's OK are kept."""
+    name = _spelled(db, client)
+    listed: list[dict] = []
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        head, *rest = line.split("|")
+        role, sep, person = head.partition("=")
+        role, person = " ".join(role.split()), " ".join(person.split())
+        if not sep or not role:
+            raise WriteRefused(f"Each line reads role = name | service: handle: {line.strip()!r}.")
+        check_text("role", role, limit=60)
+        if person:
+            check_text("name", person, limit=60)
+        extra = {"note": "", "projects": []}
+        handle_parts = []
+        for part in rest:
+            key = part.partition(":")[0].strip().lower()
+            if key == "note":
+                extra["note"] = " ".join(part.partition(":")[2].split())
+                check_text("note", extra["note"], limit=140)
+            elif key == "projects":
+                extra["projects"] = [
+                    " ".join(x.split()) for x in part.partition(":")[2].split(",") if x.strip()
+                ]
+            else:
+                handle_parts.append(part)
+        listed.append(
+            {
+                "role": role,
+                "name": person,
+                "handles": _handles(handle_parts),
+                "status": "confirmed",
+                **extra,
+            }
+        )
+    waiting = [x for x in people(db, name)["people"] if x["status"] == "pending"]
+    listed += waiting
+    for i, x in enumerate(listed, 1):
+        x["id"] = i
+    _save_people(db, name, bool(show), bool(sessions), listed)
+    log(
+        db,
+        source,
+        "people",
+        None,
+        f"{name}: {len(listed)} people, names {'on' if show else 'off'}, "
+        f"sessions {'on' if sessions else 'off'}",
+    )
     db.commit()
     return name
+
+
+def propose_person(
+    db: Session,
+    client: str,
+    role: str,
+    name: str = "",
+    handles: dict | None = None,
+    *,
+    source: str,
+    note: str = "",
+) -> int:
+    """A session's suggestion for the client's people list (a role, a name, handles it saw), to
+    be confirmed by the user. Refused unless the client lets sessions see the list."""
+    cname = _spelled(db, client)
+    p = people(db, cname)
+    if not p["sessions"]:
+        raise WriteRefused(f"{cname} doesn't share its people list with sessions.")
+    role, name = " ".join((role or "").split()), " ".join((name or "").split())
+    if not role:
+        raise WriteRefused("Say the person's role.")
+    check_text("role", role, limit=60)
+    if name:
+        check_text("name", name, limit=60)
+    clean = _handles([f"{k}: {v}" for k, v in (handles or {}).items()])
+    note = " ".join((note or "").split())
+    if note:
+        check_text("note", note, limit=140)
+    listed = p["people"]
+    new_id = max((x["id"] for x in listed), default=0) + 1
+    listed.append(
+        {
+            "id": new_id,
+            "role": role,
+            "name": name,
+            "handles": clean,
+            "status": "pending",
+            "note": note,
+            "projects": [],
+        }
+    )
+    _save_people(db, cname, p["show"], p["sessions"], listed)
+    log(db, source, "people suggested", None, f"{cname}: {role}")
+    return new_id
+
+
+def confirm_person(db: Session, client: str, person_id: int, keep: bool, *, source: str) -> str:
+    """The user's answer to a suggestion: kept (merged into that role's entry: the name, and
+    handles added) or dropped."""
+    cname = _spelled(db, client)
+    p = people(db, cname)
+    listed = p["people"]
+    x = next((x for x in listed if x["id"] == int(person_id)), None)
+    if x is None or x["status"] != "pending":
+        raise WriteRefused(f"No suggestion {person_id} waiting for {cname}.")
+    listed.remove(x)
+    if keep:
+        same = next(
+            (
+                y
+                for y in listed
+                if y["status"] == "confirmed" and y["role"].lower() == x["role"].lower()
+            ),
+            None,
+        )
+        if same:
+            same["name"] = x["name"] or same["name"]
+            same["handles"] = {**same["handles"], **x["handles"]}
+            same["note"] = x.get("note") or same.get("note", "")
+        else:
+            listed.append({**x, "status": "confirmed"})
+    _save_people(db, cname, p["show"], p["sessions"], listed)
+    log(db, source, "people " + ("confirmed" if keep else "dropped"), None, f"{cname}: {x['role']}")
+    return "kept" if keep else "dropped"
 
 
 NO_BRANCH_TICKETS_KEY = "no_branch_tickets"

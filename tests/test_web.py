@@ -154,6 +154,8 @@ def test_mcp_over_http_needs_a_token_and_records_handoffs(board):
         "standup",
         "save_standup",
         "settle_day",
+        "propose_person",
+        "confirm_person",
         "record_decision",
         "mark_posted",
         "drop_decision",
@@ -707,10 +709,11 @@ def test_a_client_people_list_is_optional_and_shows_names_next_to_roles(board):
     page = board.get("/standups?client=Acme+Robotics").text
     assert "the platform owner (Sam)." in page and "the team lead (Priya)." in page
     with session() as db:
-        assert service.people(db, "Acme Robotics")["people"] == {
-            "platform owner": "Sam",
-            "team lead": "Priya",
-        }
+        listed = service.people(db, "Acme Robotics")["people"]
+        assert [(x["role"], x["name"]) for x in listed] == [
+            ("platform owner", "Sam"),
+            ("team lead", "Priya"),
+        ]
         n = work.todays_notes(db, "Acme Robotics")
         assert "(Sam)" not in (n["notes"].yesterday if n.get("notes") else ""), "stored as roles"
     board.post(
@@ -751,3 +754,92 @@ def test_the_today_page_opens_before_the_meeting_with_notes_already_saved(board,
         db.commit()
     r = board.get("/?client=Acme+Robotics")
     assert r.status_code == 200 and "updates until 11:59pm" in r.text
+
+
+def test_sessions_suggest_people_and_the_user_confirms(board):
+    """Off by default: a session can't suggest anyone and sees no list. With "let sessions see"
+    on, the brief has the list (roles, names, handles); a suggestion waits on the Today page and
+    in the brief until the user says yes (board or MCP), then joins that role's entry."""
+    import pytest
+
+    from ledger import service
+    from ledger.db import session
+
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        db.commit()
+        with pytest.raises(service.WriteRefused, match="doesn't share"):
+            service.propose_person(db, "Acme Robotics", "platform owner", "Sam", source="t")
+        assert service.people_for_sessions(db, "Acme Robotics") is None
+    board.post(
+        "/clients/setup",
+        data={
+            "client": "Acme Robotics",
+            "sessions": "on",
+            "people": "platform owner = Sam | github: sam-k",
+            "next": "/",
+        },
+    )
+    with session() as db:
+        assert service.people_for_sessions(db, "Acme Robotics")[0]["handles"] == {"github": "sam-k"}
+        i = service.propose_person(
+            db,
+            "Acme Robotics",
+            "platform owner",
+            "Sam",
+            {"linear": "sam@example.com"},
+            source="mcp",
+        )
+        j = service.propose_person(db, "Acme Robotics", "team lead", "Priya", source="mcp")
+        db.commit()
+    page = board.get("/?client=Acme+Robotics").text
+    assert "Is this right?" in page and "sam@example.com" in page
+    board.post(
+        "/clients/people/confirm",
+        data={"client": "Acme Robotics", "id": str(i), "action": "keep", "next": "/"},
+    )
+    with session() as db:
+        assert service.confirm_person(db, "Acme Robotics", j, False, source="mcp") == "dropped"
+        db.commit()
+        (sam,) = service.people_for_sessions(db, "Acme Robotics")
+    assert sam["handles"] == {"github": "sam-k", "linear": "sam@example.com"}
+    assert sam["status"] == "confirmed"
+    assert "Is this right?" not in board.get("/?client=Acme+Robotics").text
+
+
+def test_the_people_page_shows_who_is_who_only_for_clients_with_a_list(board):
+    """No list: no People link. With one: name, role, handles on any service, the note, and
+    the open questions asked of that role."""
+    from ledger import service, work
+    from ledger.db import session
+
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        work.record_question(
+            db, "api", text="Which rounding rule?", ask="the finance lead", source="mcp"
+        )
+        db.commit()
+    assert 'href="/people' not in board.get("/?client=Acme+Robotics").text
+    board.post(
+        "/clients/setup",
+        data={
+            "client": "Acme Robotics",
+            "people": (
+                "finance lead = Dana | slack: @dana | linear: dana@example.com"
+                " | note: owns invoicing"
+            ),
+            "next": "/",
+        },
+    )
+    assert 'href="/people' in board.get("/?client=Acme+Robotics").text
+    page = board.get("/people?client=Acme+Robotics").text
+    for bit in (
+        "Dana",
+        "finance lead",
+        "slack",
+        "@dana",
+        "dana@example.com",
+        "owns invoicing",
+        "Which rounding rule?",
+    ):
+        assert bit in page, bit

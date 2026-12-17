@@ -433,6 +433,11 @@ def home(request: Request, day: str | None = None):
                 else None,
                 "notes": todays.get("notes") if todays else None,
                 "standup_open": before,
+                "people_waiting": [
+                    x for x in service.people(db, chosen)["people"] if x["status"] == "pending"
+                ]
+                if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
+                else [],
                 # When the meeting is: the draft (or saved notes) update until then.
                 "meeting": work.cutoff(today, db, chosen)
                 if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
@@ -638,12 +643,34 @@ async def client_setup(request: Request):
                 )
             if "people" in f:
                 service.set_people(
-                    db, name, f.get("people") or "", f.get("show_names") == "on", source="board"
+                    db,
+                    name,
+                    f.get("people") or "",
+                    f.get("show_names") == "on",
+                    sessions=f.get("sessions") == "on",
+                    source="board",
                 )
         note = "Saved."
     except service.WriteRefused as e:
         note = str(e)
     return _back_to_page(f, "/projects?" + urlencode({"client": name}), note)
+
+
+@app.post("/clients/people/confirm")
+async def client_people_confirm(request: Request):
+    """The user's answer to a session's suggestion for the people list."""
+    auth.actor(request)
+    f = await _form(request)
+    name = (f.get("client") or "").strip()
+    try:
+        with session() as db:
+            done = service.confirm_person(
+                db, name, int(f.get("id") or 0), f.get("action") == "keep", source="board"
+            )
+        note = "Added to the people list." if done == "kept" else "Dropped."
+    except (service.WriteRefused, ValueError) as e:
+        note = str(e)
+    return _back_to_page(f, "/?" + urlencode({"client": name}), note)
 
 
 @app.post("/clients/branch-tickets")
@@ -797,6 +824,52 @@ def standups_page(request: Request):
             client=chosen,
             client_names=names,
         )
+
+
+@app.get("/people", response_class=HTMLResponse)
+def people_page(request: Request):
+    """A client's people, for when you haven't worked with someone in a while: role, name,
+    handles on each service, a note, and when they last came up. Only for clients that keep a
+    people list."""
+    with session() as db:
+        chosen, names = _pick_client(request, db)
+        listed = service.people(db, chosen)
+        ids = [p.id for p in timetrack.mine(db, chosen)] if chosen else []
+        questions = work.open_questions(db, ids) if ids else []
+        notes = work.standups(db).get(chosen, [])
+        fields = ("yesterday", "today", "blockers", "details")
+        rows = []
+        for x in listed["people"]:
+            role = x["role"].lower()
+            asks = [q for q in questions if role in (q.get("ask") or "").lower()]
+            said = next(
+                (
+                    n.day
+                    for n in notes
+                    if role in " ".join((getattr(n, k) or "") for k in fields).lower()
+                ),
+                None,
+            )
+            rows.append({**x, "asks": asks, "last_standup": said})
+        return _page(
+            request,
+            "people.html",
+            page="people",
+            people=rows,
+            settings_on=listed,
+            client=chosen,
+            client_names=names,
+        )
+
+
+def _has_people(client) -> bool:
+    if not client or client in (timetrack.ALL, timetrack.NO_CLIENT):
+        return False
+    with session() as db:
+        return bool(service.people(db, client)["people"])
+
+
+templates.env.globals["has_people"] = _has_people
 
 
 @app.post("/questions/{question_id}/done")

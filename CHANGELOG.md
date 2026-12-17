@@ -4,6 +4,17 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.4
+
+- **People, per client, optional.** Each person on a client's list can have handles on any
+  service (`slack: @sam | github: sam-k | linear: …`) and a note. **Let sessions see this list**
+  puts it in the brief and `standup`, so sessions can tell who a reviewer or commenter is; when
+  they meet someone new they ask you, suggest the entry (`propose_person`), and add it once you
+  say yes (`confirm_person`, or **Yes, add it** under Needs you).
+- **People page** for clients with a list: name, role, handles, note, when they last came up in
+  your standup notes, and the open questions waiting for them.
+- The session instructions (`ledger connect`) describe asking before adding anyone.
+
 ## 0.3.3
 
 - **Fix:** on a standup day, once notes were saved before the meeting time (as a morning job

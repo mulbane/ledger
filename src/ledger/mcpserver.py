@@ -103,8 +103,54 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=READ, structured_output=False)
     def project_brief(ctx: Context, project: str) -> str:
-        """Client, priority, next step, rules, and the open tickets with their latest state."""
-        return run(ctx, lambda db: work.brief(db, project))
+        """Client, priority, next step, rules, and the open tickets with their latest state.
+        `people`, when the client shares its people list: who holds each role, with their
+        handles (github, linear…), so you can tell who a reviewer or commenter is."""
+
+        def fn(db):
+            b = work.brief(db, project)
+            client = b.get("client")
+            listed = service.people_for_sessions(db, client) if client else None
+            if listed is not None:
+                b["people"] = listed
+            return b
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def propose_person(
+        ctx: Context,
+        client: str,
+        role: str,
+        name: str = "",
+        handles: dict | None = None,
+        note: str = "",
+    ) -> str:
+        """Suggest an entry for a client's people list: a role, the person's name, handles you
+        saw on any service ({"github": "sam-k", "linear": "sam@…", "slack": "@sam"}), and a short
+        `note` (what they own or decide, in a line). Only for clients that share their people
+        list (the brief's `people`). When you meet someone who isn't on it (a PR reviewer, a tracker
+        commenter), ASK the user first ("Is sam-k on GitHub the platform owner, Sam?"), then
+        suggest it, and once they say yes, confirm_person. Never guess a role or a name."""
+        return run(
+            ctx,
+            lambda db: {
+                "suggested": service.propose_person(
+                    db, client, role, name, handles or {}, source="mcp", note=note
+                ),
+                "next": "confirm_person once the user says yes, or keep=false if not",
+            },
+        )
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def confirm_person(ctx: Context, client: str, id: int, keep: bool = True) -> str:
+        """The user's answer to a suggestion for the people list (`id` from propose_person or the
+        brief's `people`): keep=true only when the user said yes in this conversation; false to
+        drop it. The board's Needs you has the same choice."""
+        return run(
+            ctx,
+            lambda db: {"done": service.confirm_person(db, client, id, keep, source="mcp")},
+        )
 
     @server.tool(annotations=WRITE, structured_output=False)
     def record_handoff(
@@ -198,8 +244,10 @@ def build(*, trusted: bool = False) -> MCPServer:
             # The user's optional people list for this client: roles stay roles in what's
             # stored; shown with names where the user turned that on.
             people = service.people_shown(db, service.client_name(db, client))
+            listed = service.people_for_sessions(db, service.client_name(db, client))
+            if listed is not None:
+                facts["people"] = listed
             if people:
-                facts["people"] = people
                 notes = facts.get("todays_notes") or {}
                 for k in ("wins", "yesterday", "today", "blockers", "details"):
                     if notes.get(k):

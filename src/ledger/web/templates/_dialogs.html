@@ -14,9 +14,12 @@
   <form method="post" action="/clients/setup" class="stack">
     <input type="hidden" name="client" value="{{ c }}"><input type="hidden" name="next" value="{{ here }}">
     <label for="dc-people"><strong>People</strong> <span class="why">optional</span></label>
-    <textarea id="dc-people" name="people" rows="{{ [setup.people.people|length + 1, 3]|max }}" placeholder="platform owner = Sam&#10;team lead = Priya">{% for r, p in setup.people.people.items() %}{{ r }} = {{ p }}{{ "\n" if not loop.last }}{% endfor %}</textarea>
-    <span class="why">One per line, <code>role = name</code>. Notes and sessions use roles; with this on, the standup notes show a name next to its role (the platform owner, then their name in brackets), so you know who to talk to. Leave it off for screenshots.</span>
-    <label><input type="checkbox" name="show_names" {{ "checked" if setup.people.show }}> Show names next to roles</label>
+    {% set confirmed = setup.people.people|selectattr("status", "equalto", "confirmed")|list %}
+    <textarea id="dc-people" name="people" rows="{{ [confirmed|length + 1, 3]|max }}" placeholder="platform owner = Sam | slack: @sam | github: sam-k | note: owns the portal&#10;team lead = Priya | linear: priya@example.com">{% for x in confirmed %}{{ x.role }}{% if x.name %} = {{ x.name }}{% endif %}{% for k, v in x.handles.items() %} | {{ k }}: {{ v }}{% endfor %}{% if x.note %} | note: {{ x.note }}{% endif %}{% if x.projects %} | projects: {{ x.projects|join(", ") }}{% endif %}{{ "\n" if not loop.last }}{% endfor %}</textarea>
+    <span class="why">One per line: <code>role = name | service: handle | note: what they own</code>. Any service works (slack, linear, github, email…); name, handles and note are optional. Notes and sessions use roles; Ledger adds the rest where you allow it. Everyone on the list shows on the People page.</span>
+    <label><input type="checkbox" name="show_names" {{ "checked" if setup.people.show }}> Show names next to roles in the standup notes (off for screenshots)</label>
+    <label><input type="checkbox" name="sessions" {{ "checked" if setup.people.sessions }}> Let sessions see this list, to tell who's who on GitHub or the tracker, and suggest people for you to confirm</label>
+    {% set waiting = setup.people.people|selectattr("status", "equalto", "pending")|list %}{% if waiting %}<span class="why">Suggested by sessions, waiting for you: below the Today page's Needs you.</span>{% endif %}
     <button type="submit">Save</button>
   </form>
   <hr>
