@@ -121,19 +121,24 @@ app.get("/auth/signed-out", response_class=HTMLResponse)(auth.signed_out)
 
 
 #: The tab icon: a bold L on bright green, so the tab is easy to find among others at 16px.
+#: With a red dot while something needs you, so it shows from any other tab.
 FAVICON = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
     '<rect width="32" height="32" rx="7" fill="#0e9f6e"/>'
-    '<path d="M11 6.5V25h12" fill="none" stroke="#fff" stroke-width="5.5"/></svg>'
+    '<path d="M11 6.5V25h12" fill="none" stroke="#fff" stroke-width="5.5"/>{dot}</svg>'
 )
+FAVICON_DOT = '<circle cx="25.5" cy="6.5" r="6" fill="#e5484d" stroke="#fff" stroke-width="1.8"/>'
 
 
 @app.get("/favicon.svg")
 @app.get("/favicon.ico")
-def favicon():
-    """Open without sign-in, like the sign-in page that shows it; cached for a day."""
+def favicon(dot: str = ""):
+    """Open without sign-in, like the sign-in page that shows it; cached for a day. `?dot=1`
+    is the same icon with the red dot: pages ask for it when something needs you, so the icon
+    itself says nothing to anyone who isn't signed in."""
+    svg = FAVICON.format(dot=FAVICON_DOT if dot else "")
     return Response(
-        FAVICON, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"}
+        svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"}
     )
 
 

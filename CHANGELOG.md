@@ -7,7 +7,8 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 ## 0.3.7
 
 - **A tab icon you can find:** a bold white L on bright green, on every page including sign-in.
-  Ledger had none, so browsers showed a blank one.
+  Ledger had none, so browsers showed a blank one. While something needs you (the number beside
+  Today), the icon has a red dot, so you can see it from any other tab.
 
 ## 0.3.6
 

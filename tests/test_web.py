@@ -941,3 +941,14 @@ def test_favicon_open_without_sign_in(anonymous):
 
 def test_every_page_links_the_favicon(board):
     assert '<link rel="icon" href="/favicon.svg"' in board.get("/").text
+
+
+def test_favicon_dot_only_while_something_needs_you(board):
+    """The red dot is a separate icon, linked only while the number beside Today shows."""
+    plain, dotted = board.get("/favicon.svg").text, board.get("/favicon.svg?dot=1").text
+    assert "<circle" not in plain and "<circle" in dotted
+    assert 'href="/favicon.svg"' in board.get("/").text, "nothing waiting yet"
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        work.record_decision(db, "billing-api", tracker_id="ACME-9", text="Ship it", source="mcp")
+    assert 'href="/favicon.svg?dot=1"' in board.get("/").text
