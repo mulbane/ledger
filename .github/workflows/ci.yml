@@ -103,6 +103,30 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -q -rs
 
+  # The image, started the way the README says, on an empty database: it must come up, create
+  # its tables and print the setup code. (Tests never start the real server on a fresh one.)
+  fresh-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t ledger-fresh .
+      - name: Start on an empty volume and wait for it
+        run: |
+          docker run -d --name fresh -p 127.0.0.1:8000:8000 -v fresh-data:/data ledger-fresh
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8000/healthz >/dev/null 2>&1 && break
+            [ "$(docker inspect -f '{{.State.Running}}' fresh)" = "true" ] || { docker logs fresh; exit 1; }
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/healthz
+          docker logs fresh 2>&1 | grep -qi "setup code" || { docker logs fresh; exit 1; }
+      - name: And again on the same volume (a restart or an upgrade)
+        run: |
+          docker rm -f fresh
+          docker run -d --name fresh -p 127.0.0.1:8000:8000 -v fresh-data:/data ledger-fresh
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/healthz >/dev/null 2>&1 && exit 0; sleep 2; done
+          docker logs fresh; exit 1
+
   leak-check:
     runs-on: ubuntu-latest
     steps:

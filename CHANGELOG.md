@@ -4,6 +4,19 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.5
+
+- **Fix: a new install didn't start.** From 0.2.0 to 0.3.4, `ledger serve` checked the sign-in
+  settings before creating its tables, so on an empty database (a first `docker run`, or
+  Compose) it stopped with "no such table: meta". Existing installs weren't affected. It now
+  migrates first, and CI starts the real image on an empty volume, and again on the same
+  volume, before anything merges.
+- Names show next to roles in questions too ("ask the finance lead (Dana)").
+- The standup draft says more titles as what you were doing ("caching the order list"); its notes
+  for questions are short sentences.
+- The demo (`ledger seed-demo`) has a people list, a suggestion waiting for you, and standup
+  notes in the summary format. New screenshots, with People.
+
 ## 0.3.4
 
 - **People, per client, optional.** Each person on a client's list can have handles on any

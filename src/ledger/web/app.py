@@ -89,6 +89,21 @@ def _named(text, client) -> str:
 
 
 templates.env.filters["named"] = _named
+
+
+def _named_in(text, project) -> str:
+    """Like `named`, for text that belongs to a project (a question's who-to-ask)."""
+    if not text or not project:
+        return text or ""
+    with session() as db:
+        try:
+            client = service.find(db, project).client
+        except LookupError:
+            return text
+    return _named(text, client)
+
+
+templates.env.filters["named_in"] = _named_in
 templates.env.globals["settings"] = settings
 templates.env.globals["ALL"] = timetrack.ALL
 

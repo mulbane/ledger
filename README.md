@@ -99,7 +99,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.3.4`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.3.5`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More
@@ -144,9 +144,15 @@ project, with a subtotal per client.
 
 ![The week](docs/screenshots/clients.jpg)
 
-**Standups:** short enough to say out loud.
+**Standups:** what the day was about, short enough to say out loud, with notes for when someone
+asks. People are named by role; keep a people list and their names show next to it.
 
 ![Standups](docs/screenshots/standups.jpg)
+
+**People** (optional, per client): who's who, their handles on each service, what they own, and
+the questions waiting for them. Sessions suggest people as they meet them; you confirm each one.
+
+![People](docs/screenshots/people.jpg)
 
 **Settings → Connect:** one command sets up Claude Code or Codex.
 

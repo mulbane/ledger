@@ -843,3 +843,31 @@ def test_the_people_page_shows_who_is_who_only_for_clients_with_a_list(board):
         "Which rounding rule?",
     ):
         assert bit in page, bit
+    board.post(
+        "/clients/setup",
+        data={
+            "client": "Acme Robotics",
+            "show_names": "on",
+            "next": "/",
+            "people": "finance lead = Dana | slack: @dana",
+        },
+    )
+    assert "ask the finance lead (Dana)" in board.get("/projects/api").text
+
+
+def test_a_fresh_database_can_be_asked_its_sign_in_mode(tmp_path, monkeypatch):
+    """Serving starts by checking the sign-in mode, which reads settings from the database: on
+    a brand-new database (no tables yet) that must not fail. It did from 0.2.0 to 0.3.4, so a
+    fresh install never started."""
+    from ledger import db as dbmod
+    from ledger import sso
+    from ledger.config import settings
+    from ledger.web import auth
+
+    monkeypatch.setattr(settings(), "database_url", f"sqlite:///{tmp_path}/fresh.db")
+    monkeypatch.setattr(dbmod, "_engine", None, raising=False)
+    monkeypatch.setattr(dbmod, "_Session", None, raising=False)
+    sso.forget()
+    assert auth.mode() in ("local", "oidc", "none")
+    auth.check_bind("0.0.0.0") if auth.mode() != "none" else None
+    sso.forget()

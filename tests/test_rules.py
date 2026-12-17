@@ -84,6 +84,8 @@ def test_a_title_said_as_what_you_were_doing():
     assert as_doing("Enable SSH over SSM for admins") == "enabling SSH over SSM for admins"
     assert as_doing("Recreate prod from the repo") == "recreating prod from the repo"
     assert as_doing("Set up CI") == "setting up CI"
+    assert as_doing("Cache the order list") == "caching the order list"
+    assert as_doing("Push notifications for orders") == "pushing notifications for orders"
     assert as_doing("Protect release packages") == "protecting release packages"
     assert as_doing("Production deploy") == "Production deploy"
     assert as_doing("Okta sync fills groups") == "Okta sync fills groups"

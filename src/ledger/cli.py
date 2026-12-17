@@ -80,10 +80,12 @@ def serve(
 
     s = settings()
     bind = host or s.host
-    auth.check_bind(bind)
+    # The database first: a fresh install has no tables until migrations run, and the sign-in
+    # mode (checked next) reads its settings from there.
     check_writable(s.database_url)
     if s.auto_migrate:
         run_migrations()
+    auth.check_bind(bind)
     if auth.mode() == "local":
         with session() as db:
             users.announce(db)

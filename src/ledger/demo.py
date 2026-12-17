@@ -368,25 +368,80 @@ def _seed(db: Session) -> str:
     spent.estimate_from_git(db, "billing-api", commits, before=began)
 
     # Last working day's approved notes, for both clients.
+    # Written the way a session writes them: what the day was about, then notes for questions.
+    # People are named by role; Acme's people list adds the names on the board.
     work.save_standup(
         db,
         "Acme Robotics",
         yday,
-        yesterday="ACME-38, Remove the legacy pricing table: done.\nACME-43: started.",
-        today="ACME-42: keep going on the new billing API.\nMOB-7: offline cache.",
-        blockers="None.",
-        wins="ACME-38 shipped a day early.",
-        details="The pricing table had no reads in 30 days before removal.",
+        yesterday=(
+            "**Most of yesterday went to moving billing to the new API.** The new client is in "
+            "review behind a flag the tech lead agreed to keep for one release. I also finished "
+            "removing the legacy pricing table, a day early."
+        ),
+        today=(
+            "**Get the billing API PR merged, then start webhook retries.** If there's time, the "
+            "offline order cache."
+        ),
+        blockers=(
+            "**Invoice rounding waits on the finance lead** to choose between the customer's "
+            "currency and two decimals."
+        ),
+        details=(
+            "ACME-42 Migrate billing to the new API: in review, about 5 hours. Next: merge once "
+            "the tech lead approves. Why a flag? So the old client can come back for a "
+            "release.\n"
+            "ACME-38 Remove the legacy pricing table: done. Risk? It had no reads in 30 days.\n"
+            "ACME-51 Fix rounding on invoice totals: blocked. Waits on the finance lead's "
+            "answer.\n"
+            "MOB-7 Cache the order list for offline use: in progress. The product owner decides "
+            "how long cached orders may show.\n"
+            "Time: about 7 hours: billing API 5h, pricing table 1h, review 1h."
+        ),
         source=SOURCE,
     )
     work.save_standup(
         db,
         "Globex",
         yday,
-        yesterday="GLX-101, Nightly export: started.",
-        today="GLX-101: finish the export.",
+        yesterday=(
+            "**Most of yesterday went to the nightly export to the warehouse.** It runs end to "
+            "end; the data team still has to say which schema it writes to."
+        ),
+        today="**Finish deduplicating customer records.**",
         blockers="None.",
+        details=(
+            "GLX-101 Nightly export to the data warehouse: done.\n"
+            "GLX-104 Deduplicate customer records: in progress. The data team picks the schema."
+        ),
         source=SOURCE,
+    )
+    # Acme keeps a people list (made up), shown next to roles and shared with sessions; one
+    # person a session suggested waits for the user's OK. Globex has none: roles only.
+    service.set_people(
+        db,
+        "Acme Robotics",
+        "\n".join(
+            [
+                "finance lead = Dana Whitfield | slack: @dana | linear: dana@acme.example"
+                " | note: owns invoicing and the rounding rules",
+                "tech lead = Marco Ruiz | github: mruiz | slack: @marco"
+                " | note: approves billing API changes",
+                "product owner = Aisha Bello | slack: @aisha | note: decides mobile scope",
+            ]
+        ),
+        True,
+        sessions=True,
+        source=SOURCE,
+    )
+    service.propose_person(
+        db,
+        "Acme Robotics",
+        "payments reviewer",
+        "Jun Park",
+        {"github": "jpark-acme"},
+        source=SOURCE,
+        note="reviews webhook and payment changes",
     )
     # A user to open the board with. Only ever made by seeding: never use it for real data.
     from . import users

@@ -896,18 +896,22 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
         def clause(text: str) -> str:
             return first_clause(text).strip().rstrip(".;:")
 
-        bits = [t["state"]]
+        def cap(text: str) -> str:
+            return text[:1].upper() + text[1:]
+
+        head = [t["state"]]
         if spent.get(k):
-            bits.append(about(spent[k]))
-        if t["state"] == "blocked" and blocked_why.get(k):
-            bits.append(f"blocked on: {clause(blocked_why[k])}")
-        elif li.get("update"):
-            bits.append(clause(li["update"]))
-        if li.get("next"):
-            bits.append(f"next: {lower(clause(li['next']))}")
+            head.append(about(spent[k]))
         if t.get("parent"):
-            bits.append(f"merged into {t['parent']}")
-        notes.append(f"{k[1]} {title(*k)}: " + "; ".join(b for b in bits if b) + ".")
+            head.append(f"merged into {t['parent']}")
+        said = []
+        if t["state"] == "blocked" and blocked_why.get(k):
+            said.append(f"Blocked on: {clause(blocked_why[k])}.")
+        elif li.get("update"):
+            said.append(cap(clause(li["update"])) + ".")
+        if li.get("next"):
+            said.append(f"Next: {lower(clause(li['next']))}.")
+        notes.append(" ".join([f"{k[1]} {title(*k)}: {', '.join(head)}.", *said]))
     if ranked:
         total = sum(m for _, m in ranked)
         split = ", ".join(f"{title(*k) if k[1] else k[0]} {about(m)}" for k, m in ranked[:4])

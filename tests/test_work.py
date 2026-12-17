@@ -386,8 +386,8 @@ def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
         assert "Invoice rounding" not in d["yesterday"], "a blocked ticket is under Blockers"
         assert d["today"] == "**ABC-2: keep going.**"
         assert d["blockers"] == "**Invoice rounding.** Blocked."
-        assert "ABC-1 Webhook retries: done" in d["details"]
-        assert "ABC-3 Invoice rounding: blocked" in d["details"]
+        assert "ABC-1 Webhook retries: done." in d["details"]
+        assert "ABC-3 Invoice rounding: blocked." in d["details"]
         spoken = (d["yesterday"], d["today"], d["blockers"])
         assert sum(len(x.split()) for x in spoken) <= 60, "short enough to say"
     with session() as db:  # past the cutoff on a standup day: saved as the day's notes, once
@@ -453,7 +453,7 @@ def test_the_standup_names_the_tickets_with_the_most_time_yesterday(s):
     assert out["yesterday"] == (
         "**Most of yesterday went to Production deploy.** I also worked on ABC-2."
     )
-    assert "ABC-1 Production deploy: in progress; about 3 hours" in out["details"]
+    assert "ABC-1 Production deploy: in progress, about 3 hours." in out["details"]
     assert out["details"].splitlines()[-1].startswith("Time: about 4 hours in all"), out["details"]
 
 
@@ -800,10 +800,10 @@ def test_the_draft_says_why_a_ticket_is_blocked_and_reads_cleanly(s):
         "**Most of yesterday went to enabling retries for webhooks.**"
     )
     assert out["blockers"] == "**Invoice rounding.** Waiting on finance to choose the rule."
-    assert "blocked on: Waiting on finance to choose the rule" in out["details"]
+    assert "Blocked on: Waiting on finance to choose the rule." in out["details"]
     assert ".;" not in out["details"] and ".." not in out["details"], out["details"]
     line = (
-        "ABC-1 Enable retries for webhooks: in progress; about 3 hours; "
-        "Retries work on staging; next: open the PR."
+        "ABC-1 Enable retries for webhooks: in progress, about 3 hours. "
+        "Retries work on staging. Next: open the PR."
     )
     assert line in out["details"], out["details"]

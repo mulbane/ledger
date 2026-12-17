@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from . import config
 from .config import settings
@@ -75,9 +76,13 @@ def _board() -> dict[str, str]:
     now = time.monotonic()
     if _cache["values"] is not None and now - _cache["at"] < CACHE_SECONDS:
         return _cache["values"]
-    with session() as db:
-        rows = db.scalars(select(Meta).where(Meta.key.startswith(PREFIX)))
-        values = {r.key[len(PREFIX) :]: r.value or "" for r in rows}
+    try:
+        with session() as db:
+            rows = db.scalars(select(Meta).where(Meta.key.startswith(PREFIX)))
+            values = {r.key[len(PREFIX) :]: r.value or "" for r in rows}
+    except DBAPIError:
+        # No tables yet (a database before its first migration): nothing set from the board.
+        return {}
     _cache.update(at=now, values=values)
     return values
 
