@@ -144,6 +144,7 @@ def _page(request: Request, template: str, **ctx):
     else:
         ctx["refresh"] = False
     ctx.setdefault("needs_you", _needs_you(ctx.get("client")))
+    ctx.setdefault("note", request.query_params.get("note", ""))  # what was just done, or why not
     ctx.setdefault("setup", _client_setup(ctx.get("client")))
     if ctx.get("client_names"):
         with session() as db:
@@ -165,42 +166,80 @@ def _page(request: Request, template: str, **ctx):
     return resp
 
 
-def _needs_you(client: str | None = None) -> int:
-    """What the rail counts beside Today, for the page's client (and its sub-clients), or every
-    client on All: decisions to post, proposed time to keep or drop, and, on All or with a single
-    client, folders with recent activity that match no project. Never fails a page."""
-    try:
-        from sqlalchemy import func, select
+def _waiting(client: str | None = None) -> dict:
+    """What waits on the user, for a client (and its sub-clients), or every client on All: the
+    one source for the number beside Today and the Needs you card, so they always agree.
+    Decisions to post, time sessions suggested (and the first day with some), people sessions
+    suggested, and, on All or with a single client, folders with activity in the last week that
+    match no project (and the last day with some)."""
+    from sqlalchemy import func, select
 
-        from ..models import ActivityEvent, Decision, TimeEntry
+    from ..models import ActivityEvent, Decision, TimeEntry
 
-        since = datetime.now(UTC) - timedelta(days=7)
-        with session() as db:
-            mine = (
-                timetrack.mine(db, client)
-                if client and client != timetrack.ALL
-                else list(service.projects(db))  # not archived clients'
-            )
-            active = [p.id for p in mine] or [0]
-            everyone = not client or client == timetrack.ALL or len(_client_names(db)) == 1
-            decisions = db.scalar(
-                select(func.count())
-                .select_from(Decision)
-                .where(Decision.posted_at.is_(None), Decision.project_id.in_(active))
-            )
-            proposals = db.scalar(
-                select(func.count())
-                .select_from(TimeEntry)
-                .where(TimeEntry.proposed.is_(True), TimeEntry.project_id.in_(active))
-            )
-            folders = db.scalar(
-                select(func.count(func.distinct(ActivityEvent.dir))).where(
-                    ActivityEvent.project_id.is_(None), ActivityEvent.at >= since
+    tz = _tz()
+    with session() as db:
+        names = _client_names(db)
+        everyone = not client or client == timetrack.ALL
+        mine = list(service.projects(db)) if everyone else timetrack.mine(db, client)
+        ids = [p.id for p in mine] or [0]
+        proposed = (TimeEntry.proposed.is_(True), TimeEntry.project_id.in_(ids))
+        times, first = db.execute(
+            select(func.count(TimeEntry.id), func.min(TimeEntry.start)).where(*proposed)
+        ).one()
+        folders, last = 0, None
+        if everyone or len(names) == 1:
+            folders, last = db.execute(
+                select(
+                    func.count(func.distinct(ActivityEvent.dir)), func.max(ActivityEvent.at)
+                ).where(
+                    ActivityEvent.project_id.is_(None),
+                    ActivityEvent.at >= datetime.now(UTC) - timedelta(days=7),
                 )
-            )
-        return int(decisions or 0) + int(proposals or 0) + (int(folders or 0) if everyone else 0)
+            ).one()
+        listed = names if everyone else [client, *service.sub_clients(db, client)]
+        return {
+            "decisions": db.scalar(
+                select(func.count(Decision.id)).where(
+                    Decision.posted_at.is_(None), Decision.project_id.in_(ids)
+                )
+            ),
+            "people": [
+                {**x, "client": n}
+                for n in listed
+                for x in service.people(db, n)["people"]
+                if x["status"] == "pending"
+            ],
+            "time": times,
+            "time_day": _local_day(first, tz),
+            "folders": folders,
+            "folder_day": _local_day(last, tz),
+        }
+
+
+def _local_day(at, tz) -> date | None:
+    if at is None:
+        return None
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(tz).date()
+
+
+def _needs_you(client: str | None = None) -> dict | None:
+    """The number beside Today and what it stands for, in words. Never fails a page."""
+    try:
+        w = _waiting(client)
     except Exception:
-        return 0
+        return None
+    parts = [
+        (w["decisions"], "decision to post to your tracker", "decisions to post to your tracker"),
+        (
+            w["time"],
+            "suggested time entry to keep or drop",
+            "suggested time entries to keep or drop",
+        ),
+        (len(w["people"]), "suggested person to confirm", "suggested people to confirm"),
+        (w["folders"], "folder not matched to a project", "folders not matched to a project"),
+    ]
+    says = [f"{n} {one if n == 1 else many}" for n, one, many in parts if n]
+    return {"count": sum(n for n, *_ in parts), "says": says} if says else None
 
 
 async def _form(request: Request) -> dict:
@@ -448,11 +487,6 @@ def home(request: Request, day: str | None = None):
                 else None,
                 "notes": todays.get("notes") if todays else None,
                 "standup_open": before,
-                "people_waiting": [
-                    x for x in service.people(db, chosen)["people"] if x["status"] == "pending"
-                ]
-                if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
-                else [],
                 # When the meeting is: the draft (or saved notes) update until then.
                 "meeting": work.cutoff(today, db, chosen)
                 if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
@@ -462,8 +496,7 @@ def home(request: Request, day: str | None = None):
                 "loose_questions": [
                     q for q in questions if not q["tracker_id"] or q["tracker_id"] not in focus_ids
                 ],
-                "waiting_time": timetrack.waiting(db, chosen, today),
-                "unassigned": v["unassigned"],
+                "waiting": _waiting(chosen),
             }
         return _page(
             request,
@@ -671,6 +704,20 @@ async def client_setup(request: Request):
     return _back_to_page(f, "/projects?" + urlencode({"client": name}), note)
 
 
+@app.post("/decisions/{decision_id}/posted")
+async def decision_posted(request: Request, decision_id: int):
+    """The user put a decision on the tracker themselves."""
+    who = auth.actor(request)
+    f = await _form(request)
+    try:
+        with session() as db:
+            work.mark_posted(db, decision_id, source=f"board:{who}"[:50])
+        note = "Marked as posted."
+    except service.WriteRefused as e:
+        note = str(e)
+    return _back_to_page(f, "/", note)
+
+
 @app.post("/clients/people/confirm")
 async def client_people_confirm(request: Request):
     """The user's answer to a session's suggestion for the people list."""
@@ -855,6 +902,8 @@ def people_page(request: Request):
         fields = ("yesterday", "today", "blockers", "details")
         rows = []
         for x in listed["people"]:
+            if x["status"] != "confirmed":
+                continue
             role = x["role"].lower()
             asks = [q for q in questions if role in (q.get("ask") or "").lower()]
             said = next(
@@ -871,6 +920,7 @@ def people_page(request: Request):
             "people.html",
             page="people",
             people=rows,
+            suggested=_waiting(chosen)["people"] if chosen else [],
             settings_on=listed,
             client=chosen,
             client_names=names,
@@ -899,7 +949,7 @@ async def question_done(request: Request, question_id: int):
             )
         except service.WriteRefused as e:
             db.rollback()
-            return RedirectResponse(f"/?note={quote(str(e))}", 303)
+            return _back_to_page({"next": f.get("back")}, "/", str(e))
     back = f.get("back") or "/"
     return RedirectResponse(
         back if back.startswith("/") and not back.startswith("//") else "/", 303

@@ -67,8 +67,8 @@ be framed by other sites.
   and a short next step. Standup notes, decisions and questions are the opt-in exceptions
   (`free_text_allowed`).
 - **What sessions can't do.** There's no MCP tool to add projects or change a project's client,
-  folders, priority, status or rules: those are yours, on the board or the CLI. Writes are capped
-  per hour.
+  folders, priority, status or rules: those are yours, on the board or the CLI. What sessions
+  write is capped per hour.
 - **Sign-in.** Local accounts or single sign-on for the board (see above); bind to localhost or put
   it behind TLS. The served hook scripts contain no token.
 

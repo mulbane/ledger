@@ -128,8 +128,17 @@ def test_the_write_cap_holds(s, monkeypatch):
         service.add_project(db, "billing-api")
     with session() as db:
         work.record(db, "billing-api", tracker_id="ABC-1", state="started", source="x")
+    with session() as db:
+        work.record(db, "billing-api", tracker_id="ABC-2", state="started", source="x")
     with session() as db, pytest.raises(service.WriteRefused, match="Write cap"):
         work.record(db, "billing-api", tracker_id="ABC-1", state="done", source="x")
+    # The user's own writes are never refused, and don't use up the sessions' share.
+    for who in ("board:sam", "cli"):
+        with session() as db:
+            work.record(db, "billing-api", tracker_id="ABC-1", state="done", source=who)
+    monkeypatch.setattr(s, "writes_per_hour", 3)
+    with session() as db:
+        work.record(db, "billing-api", tracker_id="ABC-3", state="started", source="x")
 
 
 def _at(project, tid, state, when):
@@ -251,7 +260,7 @@ def test_a_decision_stays_in_every_brief_and_standup_until_it_is_posted(board):
             work.mark_posted(db, first_id, source="mcp")
         with pytest.raises(service.WriteRefused, match="No decision"):
             work.mark_posted(db, 9999, source="mcp")
-    assert "Post: Keep the old client" in board.get("/").text
+    assert "Keep the old client" in board.get("/").text
     page = board.get("/projects/billing-api").text
     assert "Keep the old client" in page and "Split goes with" not in page
 

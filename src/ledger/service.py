@@ -210,7 +210,7 @@ def set_parent(db: Session, client: str, parent: str | None, *, source: str) -> 
         parents[name.lower()] = parent
     else:
         parents.pop(name.lower(), None)
-    check_cap(db)
+    check_cap(db, source)
     _set_meta_json(db, PARENTS_KEY, parents)
     log(db, source, "client parent", None, f"{name}: {parent or 'on its own'}")
     db.commit()
@@ -290,7 +290,7 @@ def set_standup_days(
                 raise WriteRefused(f"{start} isn't one of the standup days.")
             entry["start"] = start.isoformat()
         table[name.lower()] = entry
-    check_cap(db)
+    check_cap(db, source)
     _set_meta_json(db, STANDUP_DAYS_KEY, table)
     detail = "default" if days is None else f"{days} every {every} week(s)"
     if time:
@@ -374,7 +374,9 @@ def _handles(parts: list[str]) -> dict[str, str]:
     return out
 
 
-def _save_people(db: Session, name: str, show: bool, sessions: bool, listed: list) -> None:
+def _save_people(
+    db: Session, name: str, show: bool, sessions: bool, listed: list, *, source: str
+) -> None:
     if len(listed) > MAX_PEOPLE:
         raise WriteRefused(f"At most {MAX_PEOPLE} people per client.")
     table = _meta_json(db, PEOPLE_KEY)
@@ -382,7 +384,7 @@ def _save_people(db: Session, name: str, show: bool, sessions: bool, listed: lis
         table[name.lower()] = {"show": show, "sessions": sessions, "people": listed}
     else:
         table.pop(name.lower(), None)
-    check_cap(db)
+    check_cap(db, source)
     _set_meta_json(db, PEOPLE_KEY, table)
 
 
@@ -432,7 +434,7 @@ def set_people(
     listed += waiting
     for i, x in enumerate(listed, 1):
         x["id"] = i
-    _save_people(db, name, bool(show), bool(sessions), listed)
+    _save_people(db, name, bool(show), bool(sessions), listed, source=source)
     log(
         db,
         source,
@@ -484,7 +486,7 @@ def propose_person(
             "projects": [],
         }
     )
-    _save_people(db, cname, p["show"], p["sessions"], listed)
+    _save_people(db, cname, p["show"], p["sessions"], listed, source=source)
     log(db, source, "people suggested", None, f"{cname}: {role}")
     return new_id
 
@@ -514,7 +516,7 @@ def confirm_person(db: Session, client: str, person_id: int, keep: bool, *, sour
             same["note"] = x.get("note") or same.get("note", "")
         else:
             listed.append({**x, "status": "confirmed"})
-    _save_people(db, cname, p["show"], p["sessions"], listed)
+    _save_people(db, cname, p["show"], p["sessions"], listed, source=source)
     log(db, source, "people " + ("confirmed" if keep else "dropped"), None, f"{cname}: {x['role']}")
     return "kept" if keep else "dropped"
 
@@ -551,7 +553,7 @@ def set_branch_tickets(db: Session, client: str, on: bool, *, source: str) -> tu
     )
     if name is None:
         raise WriteRefused(f"No client named {client!r}.")
-    check_cap(db)
+    check_cap(db, source)
     row = db.get(Meta, NO_BRANCH_TICKETS_KEY)
     off = set(json.loads(row.value)) if row else set()
     off = {c for c in off if c.lower() != name.lower()} | (set() if on else {name})
@@ -584,7 +586,7 @@ def archive_client(db: Session, client: str, *, source: str) -> str:
     )
     if name is None:
         raise WriteRefused(f"No active client named {client!r}.")
-    check_cap(db)
+    check_cap(db, source)
     _set_archived(db, archived_clients(db) | {name.lower()})
     log(db, source, "archive", None, name)
     return name
@@ -595,7 +597,7 @@ def unarchive_client(db: Session, client: str, *, source: str) -> str:
     if client.strip().lower() not in gone:
         raise WriteRefused(f"{client!r} isn't archived.")
     name = next(c for c in archived_client_names(db) if c.lower() == client.strip().lower())
-    check_cap(db)
+    check_cap(db, source)
     _set_archived(db, gone - {client.strip().lower()})
     log(db, source, "unarchive", None, name)
     return name
@@ -668,7 +670,7 @@ def claim_folders(db: Session, p: Project) -> int:
 
 
 def update_project(db: Session, name: str, *, source: str, **fields) -> Project:
-    check_cap(db)
+    check_cap(db, source)
     p = writable(db, name)
     bad = set(fields) - ({"next_step"} | OWNER_ONLY_FIELDS)
     if bad:
@@ -699,9 +701,25 @@ def update_project(db: Session, name: str, *, source: str, **fields) -> Project:
 # ---- the write cap and log ------------------------------------------------------------------
 
 
-def check_cap(db: Session) -> None:
+#: Who isn't a session: the user, on the board or the command line, and the demo data.
+NOT_SESSIONS = ("board", "cli", "demo")
+
+
+def check_cap(db: Session, source: str) -> None:
+    """The hourly limit on what sessions write. The user's own clicks and commands aren't
+    limited, and don't use up the sessions' share."""
+    if source.split(":")[0] in NOT_SESSIONS:
+        return
     since = datetime.now(UTC) - timedelta(hours=1)
-    n = db.scalar(select(func.count()).select_from(WriteLog).where(WriteLog.at >= since))
+    n = db.scalar(
+        select(func.count())
+        .select_from(WriteLog)
+        .where(
+            WriteLog.at >= since,
+            *(WriteLog.source != who for who in NOT_SESSIONS),
+            *(WriteLog.source.not_like(f"{who}:%") for who in NOT_SESSIONS),
+        )
+    )
     cap = settings().writes_per_hour
     if n >= cap:
         raise WriteRefused(f"Write cap reached ({cap}/hour). Try later.")

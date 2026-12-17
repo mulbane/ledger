@@ -108,7 +108,7 @@ def record(
         if v:
             check_text(k, v, limit=settings().standup_part_max)
     when = backfill_time(at)
-    check_cap(db)
+    check_cap(db, source)
     p = writable(db, name)
     if title:
         set_title(db, p, tid, title)
@@ -451,7 +451,7 @@ def save_standup(
         check_text(field, text or "", limit=settings().standup_part_max)
     if not any((text or "").strip() for _, text in parts):
         raise WriteRefused("These notes are empty.")
-    check_cap(db)
+    check_cap(db, source)
     name = client_name(db, client)
     n = db.scalar(select(StandupNote).where(StandupNote.client == name, StandupNote.day == day))
     if n is None:
@@ -486,7 +486,7 @@ def record_decision(db: Session, name: str, *, tracker_id: str, text: str, sourc
     if not text:
         raise WriteRefused("The decision is empty.")
     check_text("text", text, limit=settings().decision_max)
-    check_cap(db)
+    check_cap(db, source)
     p = writable(db, name)
     d = Decision(project=p, tracker_id=tid, text=text, source=source)
     db.add(d)
@@ -500,7 +500,7 @@ def mark_posted(db: Session, decision_id: int, *, source: str) -> Decision:
         raise WriteRefused(f"No decision #{decision_id}.")
     if d.posted_at is not None:
         raise WriteRefused(f"Decision #{d.id} was already marked posted.")
-    check_cap(db)
+    check_cap(db, source)
     d.posted_at, d.posted_by = datetime.now(UTC), source
     log(db, source, "posted", d.project.name, f"decision {d.id}")
     return d
@@ -518,7 +518,7 @@ def drop_decision(db: Session, decision_id: int, *, reason: str, source: str) ->
     if not reason:
         raise WriteRefused("Say why it's being dropped.")
     check_text("reason", reason, limit=140)
-    check_cap(db)
+    check_cap(db, source)
     log(db, source, "drop decision", d.project.name, f"#{d.id} {d.tracker_id}: {reason}")
     db.delete(d)
 
@@ -631,7 +631,7 @@ def record_question(
     if ask:
         check_text("ask", ask, limit=80)
     tid = _tracker_id(tracker_id, required=False)
-    check_cap(db)
+    check_cap(db, source)
     p = writable(db, name)
     q = Question(project=p, tracker_id=tid, text=text, ask=ask or None, source=source)
     db.add(q)
@@ -648,7 +648,7 @@ def answer_question(db: Session, question_id: int, *, answer: str = "", source: 
     answer = " ".join((answer or "").split())
     if answer:
         check_text("answer", answer, limit=settings().question_max)
-    check_cap(db)
+    check_cap(db, source)
     q.answered_at, q.answer, q.answered_by = datetime.now(UTC), answer or None, source
     log(db, source, "answered", q.project.name, f"question {q.id}")
     return q

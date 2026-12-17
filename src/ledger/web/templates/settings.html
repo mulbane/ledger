@@ -5,7 +5,6 @@
 <p class="sub">Instance settings are read-only here: they come from {% if config_file %}<code>{{ config_file }}</code>{% else %}<code>ledger.toml</code> (none found){% endif %} or <code>LEDGER_*</code> environment variables; the environment wins. A client's own settings (its tracker, standups, tickets) open from <strong>⚙ NAME settings</strong> at the top of its pages; a project's from the ⚙ next to the project's name.</p></div>
 {% endblock %}
 {% block body %}
-{% if note %}<p class="card">{{ note }}</p>{% endif %}
 {% include "_connect.html" %}
 <section class="card" id="tokens">
   <h2>API tokens</h2>

@@ -4,6 +4,22 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.6
+
+- **The number beside Today says what it counts.** Hover over it for what's waiting ("1 decision
+  to post to your tracker"); click it to go to the list. The number and the **Needs you** card
+  now count the same things: suggested time from earlier weeks and the last week's unmatched
+  folders were in the number but not on the card, and people a session suggested were on the
+  card but not in the number.
+- **Needs you is at the top of Today,** above Next, with each decision in full and a **Posted**
+  button for one you put on the tracker yourself.
+- **Fix: your own buttons could silently do nothing.** The hourly write limit is meant for
+  sessions, but counted and stopped the user's clicks too, and Today, Standups, People and the
+  week never showed the message that said so. The limit now covers sessions only, and every page
+  shows what was done, or why it wasn't.
+- **People is one compact list** instead of a large card each: name, role, handles and note on a
+  line or two, with questions folded. Suggested people can be confirmed there too.
+
 ## 0.3.5
 
 - **Fix: a new install didn't start.** From 0.2.0 to 0.3.4, `ledger serve` checked the sign-in

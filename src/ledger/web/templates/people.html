@@ -1,24 +1,36 @@
 {% extends "base.html" %}
-{# A client's people, for when you haven't worked with someone in a while. Edited in the
-   client's settings (People). #}
+{# A client's people, for when you haven't worked with someone in a while: one line each, to find
+   someone fast. Edited in the client's settings (People). #}
+{% block style %}
+  .person { display:grid; grid-template-columns:minmax(0,11em) minmax(0,1.3fr) minmax(0,1.5fr) 8.5em; gap:2px 16px;
+            align-items:baseline; padding:9px 0; border-top:1px solid var(--line); }
+  .person:first-child { border-top:0; padding-top:0; }
+  .person:last-child { padding-bottom:0; }
+  .person .name { font-weight:600; }
+  .person .last { text-align:right; white-space:nowrap; }
+  .person .handles span { display:inline-block; margin-right:10px; }
+  .person details { grid-column:2 / -1; font-size:13px; }
+  .person ul { margin:4px 0 2px; padding-left:18px; }
+  @media (max-width:700px) {
+    .person { grid-template-columns:minmax(0,1fr) auto; }
+    .person .name { grid-column:1; } .person .last { grid-column:2; grid-row:1; }
+    .person .role, .person .handles, .person details { grid-column:1 / -1; }
+  }
+{% endblock %}
 {% block header %}
-<div class="head">{% include "_client_switch.html" %}<h1>People</h1><p class="sub">Who's who for {{ client }}: their role, how to reach them on each service, and when they last came up. <a href="#" data-dialog="dlg-client">Edit the list</a>.</p></div>
+<div class="head">{% include "_client_switch.html" %}<h1>People</h1><p class="sub">Who's who for {{ client }}. <a href="#" data-dialog="dlg-client">Edit the list</a></p></div>
 {% endblock %}
 {% block body %}
-{% set confirmed = people|selectattr("status", "equalto", "confirmed")|list %}
-{% for x in confirmed %}
-<section class="card">
-  <div class="section-title"><h2>{{ x.name or x.role }}</h2><span class="why">{{ x.role if x.name else "" }}</span></div>
-  {% if x.note %}<p>{{ x.note }}</p>{% endif %}
-  {% if x.handles %}<p class="why">{% for k, v in x.handles.items() %}{{ k }}: <code>{{ v }}</code>{{ " · " if not loop.last }}{% endfor %}</p>{% endif %}
-  {% if x.projects %}<p class="why">Projects: {{ x.projects|join(", ") }}</p>{% endif %}
-  <p class="why">{% if x.last_standup %}Last in your standup notes on {{ x.last_standup.strftime("%b %-d") }}.{% else %}Not in your standup notes yet.{% endif %}{% if x.asks %} {{ x.asks|length }} open question{{ "s" if x.asks|length != 1 }} for them:{% endif %}</p>
-  {% if x.asks %}<ul>{% for q in x.asks %}<li>{{ q.question }}{% if q.tracker_id %} <span class="tid">{{ q.tracker_id }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
-</section>
-{% else %}
+{% if suggested %}<section class="card"><h2>Suggested by your sessions</h2><div class="rows">{% set back = "/people?client=" ~ client|urlencode %}{% include "_suggested.html" %}</div></section>{% endif %}
+{% if people %}<section class="card">
+{% for x in people %}<div class="person">
+  <span class="name">{{ x.name or x.role }}</span>
+  <span class="role">{{ x.role if x.name else "" }}{% if x.note %}{% if x.name %}<br>{% endif %}<span class="why">{{ x.note }}</span>{% endif %}{% if x.projects %}<br><span class="why">{{ x.projects|join(", ") }}</span>{% endif %}</span>
+  <span class="handles why">{% for k, v in x.handles.items() %}<span>{{ k }} <code>{{ v }}</code></span>{% endfor %}</span>
+  <span class="last why">{% if x.last_standup %}in standup {{ x.last_standup.strftime("%b %-d") }}{% endif %}</span>
+  {% if x.asks %}<details><summary>{{ x.asks|length }} question{{ "s" if x.asks|length != 1 }} to ask them</summary><ul>{% for q in x.asks %}<li>{{ q.question }}{% if q.tracker_id %} <span class="tid">{{ q.tracker_id }}</span>{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+</div>{% endfor %}
+</section>{% elif not suggested %}
 <section class="card"><p class="why">No one on {{ client }}'s list yet. Add people in <a href="#" data-dialog="dlg-client">its settings</a>, one per line: <code>role = name | slack: @handle | github: handle | note: what they own</code>.{% if settings_on.sessions %} Sessions suggest people as they meet them; you confirm each one.{% endif %}</p></section>
-{% endfor %}
-{% set waiting = people|selectattr("status", "equalto", "pending")|list %}
-{% if waiting %}<section class="card"><h2>Suggested, waiting for you</h2><p class="why">Confirm them under Needs you on the Today page.</p>
-{% for x in waiting %}<p>{{ x.role }}{% if x.name %} = {{ x.name }}{% endif %}{% for k, v in x.handles.items() %} · {{ k }}: <code>{{ v }}</code>{% endfor %}</p>{% endfor %}</section>{% endif %}
+{% endif %}
 {% endblock %}

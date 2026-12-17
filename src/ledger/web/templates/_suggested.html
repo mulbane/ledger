@@ -1,0 +1,4 @@
+{# People a session suggested, for the user to confirm. `suggested`: from _waiting; `back`: the
+   page to come back to. #}
+{% for x in suggested %}<div class="row"><span class="why">Person</span><span>Is this right? <strong>{{ x.role }}</strong>{% if x.name %} = {{ x.name }}{% endif %}{% for k, v in x.handles.items() %} · {{ k }} <code>{{ v }}</code>{% endfor %}{% if x.client != client %} <span class="why">{{ x.client }}</span>{% endif %}{% if x.note %}<br><span class="why">{{ x.note }}</span>{% endif %}</span>
+  <form method="post" action="/clients/people/confirm" class="yesno"><input type="hidden" name="client" value="{{ x.client }}"><input type="hidden" name="id" value="{{ x.id }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" name="action" value="keep" class="primary small">Yes, add it</button><button type="submit" name="action" value="drop" class="small">No</button></form></div>{% endfor %}

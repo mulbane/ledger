@@ -662,7 +662,7 @@ def remove(db: Session, entry_id: int, *, source: str) -> None:
     t = db.get(TimeEntry, int(entry_id))
     if t is None:
         raise WriteRefused(f"No time entry #{entry_id}.")
-    check_cap(db)
+    check_cap(db, source)
     log(db, source, "remove time", t.project.name, f"#{t.id} {t.start:%Y-%m-%d %H:%M}")
     db.delete(t)
 
@@ -881,7 +881,7 @@ def mark_entered(
             }
             for r in view["rows"]
         ]
-    check_cap(db)
+    check_cap(db, source)
     t = db.scalar(
         select(EnteredDay).where(EnteredDay.client == (client or ""), EnteredDay.day == d)
     )
@@ -1021,21 +1021,6 @@ def _gaps(view: dict) -> list[tuple[datetime, datetime]]:
             out.append((edge, a))
         edge = b if edge is None else max(edge, b)
     return out
-
-
-def waiting(db: Session, client: str | None, any_day: date) -> int:
-    """Proposals waiting in the week of `any_day`: a count, without working out the week."""
-    monday = any_day - timedelta(days=any_day.weekday())
-    start, _ = day_bounds(monday)
-    ids = [p.id for p in _mine(db, client)]
-    return db.scalar(
-        select(func.count(TimeEntry.id)).where(
-            TimeEntry.project_id.in_(ids or [0]),
-            TimeEntry.proposed.is_(True),
-            TimeEntry.start >= start,
-            TimeEntry.start < start + timedelta(days=7),
-        )
-    )
 
 
 def last_activity(db: Session, project_id: int):

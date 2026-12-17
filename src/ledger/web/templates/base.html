@@ -90,6 +90,19 @@
   .badge { margin-left:auto; font-size:12px; font-weight:600; padding:0 7px; border-radius:10px;
            background:var(--accent-soft); color:var(--accent); font-variant-numeric:tabular-nums; }
   .badge.alert { background:var(--bad-soft); color:var(--bad); }
+  /* The number beside Today: its own link, to what it counts, and it says what that is. */
+  .navwrap { position:relative; }
+  .navwrap .badge { position:absolute; right:10px; top:50%; transform:translateY(-50%); text-decoration:none; line-height:20px; }
+  .navwrap .badge:hover { text-decoration:underline; }
+  .tip { display:none; position:absolute; right:-10px; top:calc(100% + 10px); z-index:7; width:200px; padding:8px 12px; border-radius:8px; background:var(--panel); color:var(--fg); border:1px solid var(--line);
+         box-shadow:0 8px 24px rgba(0,0,0,.18); font-weight:400; font-size:13px; line-height:1.5;
+         pointer-events:none; /* it covers the menu below: never in the way of a click there */ }
+  .tip span { display:block; }
+  .tip em { display:block; color:var(--muted); font-style:normal; font-size:12px; margin-top:2px; }
+  .badge:hover .tip, .badge:focus-visible .tip { display:block; }
+  #needs-you { scroll-margin-top:64px; }
+  #needs-you:target { border-color:var(--bad); }
+  .note { border-color:var(--accent); margin-top:0; }
   button.quiet { border-color:transparent; background:none; color:var(--muted); }
   button.small { padding:3px 10px; font-size:12px; }
   .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; } .actions form { margin:0; }
@@ -135,7 +148,7 @@
 {%- endmacro %}
 {% macro navlinks() -%}
   {% set cq = ("?client=" ~ (client|urlencode)) if client is defined and client else "" %}
-  <a class="nav {{ 'on' if page == 'home' }}" href="/{{ cq }}">{{ icon("home") }}Today{% if needs_you %}<span class="badge alert" title="Needs you">{{ needs_you }}</span>{% endif %}</a>
+  <div class="navwrap"><a class="nav {{ 'on' if page == 'home' }}" href="/{{ cq }}">{{ icon("home") }}Today</a>{% if needs_you %}<a class="badge alert" href="/{{ cq }}#needs-you" aria-label="Needs you: {{ needs_you.says|join(", ") }}">{{ needs_you.count }}<span class="tip" aria-hidden="true"><strong>Needs you</strong>{% for x in needs_you.says %}<span>{{ x }}</span>{% endfor %}<em>Click to see</em></span></a>{% endif %}</div>
   <a class="nav {{ 'on' if page == 'projects' }}" href="/projects{{ cq }}">{{ icon("projects") }}Projects</a>
   <a class="nav {{ 'on' if page == 'standups' }}" href="/standups{{ cq }}">{{ icon("standups") }}Standups</a>
   {% if client is defined and has_people(client) %}<a class="nav {{ 'on' if page == 'people' }}" href="/people{{ cq }}">{{ icon("people") }}People</a>{% endif %}
@@ -160,11 +173,22 @@
   </aside>
   <main><div class="page">
     {% block header %}{% endblock %}
+    {% if note %}<p class="card note" role="status">{{ note }}</p>{% endif %}
     {% block body %}{% endblock %}
   </div></main>
 </div>
 {% include "_dialogs.html" %}
 <script>
+// A message about what was just done shows once: not again on the next refresh.
+if (new URLSearchParams(location.search).has("note")) {
+  const u = new URL(location.href);
+  u.searchParams.delete("note");
+  history.replaceState(null, "", u);
+}
+// Phones: a link in the menu that stays on this page (the number, to Needs you) closes the menu.
+document.querySelectorAll(".topbar .menu a").forEach((a) => a.addEventListener("click", () => {
+  a.closest("details").open = false;
+}));
 // Dialogs: a button or link with data-dialog opens that dialog; a click outside closes it.
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-dialog]");

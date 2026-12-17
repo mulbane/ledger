@@ -1,0 +1,4 @@
+{# Decisions made but not on the tracker yet. `decisions`: from work.unposted; `back`: the page
+   to come back to. #}
+{% for d in decisions %}<div class="row"><span class="tid">{{ d.tracker_id }}</span><span>{{ d.decision }}<br><span class="why">You decided this {{ d.decided|when }}; it isn't on {{ d.tracker_id or "the ticket" }} yet. Post it there (or ask a session to), then press Posted.</span></span>
+  <form method="post" action="/decisions/{{ d.id }}/posted" class="yesno"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="small">Posted</button></form></div>{% endfor %}

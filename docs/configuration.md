@@ -32,7 +32,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `oidc_scopes` | `openid profile email` | Scopes asked for at sign-in; add `groups` if your provider sends groups only when asked (Dex, Okta) |
 | `oidc_group` | *(empty)* | Only members of this group may sign in; empty: anyone the provider signs in |
 | `oidc_groups_claim` | `groups` | ID-token claim that lists the user's groups |
-| `writes_per_hour` | `30` | Cap on writes per hour (handoffs, decisions, questions, standups) |
+| `writes_per_hour` | `30` | Cap on what sessions write per hour (handoffs, decisions, questions, standups). Your own clicks on the board and commands never count |
 | `events_per_hour` | `2000` | Cap on live activity events per hour |
 | `tracker_id_pattern` | `^[A-Z][A-Z0-9]{1,9}-\d{1,6}$` | What a ticket id looks like |
 | `task_states` | `todo, started, in progress, blocked, in review, approved, merged into parent, done` | Ticket states. `approved`: Today suggests merging. `merged into parent`: merged into another ticket's branch, done when that one is |

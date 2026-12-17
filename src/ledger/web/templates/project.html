@@ -8,10 +8,9 @@
 </div>
 {% endblock %}
 {% block body %}
-{% if note %}<p class="card">{{ note }}</p>{% endif %}
 {% if decisions %}<section class="card">
   <h2>Decisions to post</h2>
-  <div class="rows">{% for d in decisions %}<div class="row"><span class="tid">{{ d.tracker_id }}</span><span>{{ d.decision }}</span><span class="meta">decided {{ d.decided|when }}</span></div>{% endfor %}</div>
+  <div class="rows">{% set back = request.url.path %}{% include "_decisions.html" %}</div>
 </section>{% endif %}
 {% if questions %}<section class="card">
   <h2>Questions to take in</h2>

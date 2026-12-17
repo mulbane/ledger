@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from ledger import config, service, tokens, work
+from ledger.config import settings
 from ledger.db import session
 
 
@@ -365,7 +367,9 @@ def test_pages_keep_current_the_rail_counts_what_needs_you_and_the_ticket_exampl
         assert "location.reload()" in board.get(path).text, path
     settings_page = board.get("/settings").text
     assert "location.reload()" not in settings_page, "a token shown once mustn't be reloaded away"
-    assert 'title="Needs you">2<' in settings_page, "a decision and an unmatched folder"
+    assert 'aria-label="Needs you: 1 decision to post to your tracker, 1 folder not matched' in (
+        settings_page
+    ), "it says what the number counts"
     assert 'placeholder="ACME-9"' in board.get("/time?client=Acme Robotics").text
 
 
@@ -554,7 +558,7 @@ def test_archiving_a_client(board):
         work.record_decision(db, "billing-api", tracker_id="ACME-1", text="Ship", source="mcp")
     today = board.get("/").text
     assert "Globex" not in today and "Acme Robotics" in today
-    assert 'title="Needs you">1<' in today, "only active clients' decisions count"
+    assert 'aria-label="Needs you: 1 decision to post' in today, "only active clients' decisions"
     page = board.get("/projects").text
     assert "Past clients" in page and "data-pipeline" in page and "Bring back" in page
     data = board.get("/export/ledger.json?client=Globex").json()
@@ -656,8 +660,8 @@ def test_one_client_per_page_with_a_picker(board):
     header = page[page.index("<main>") :]
     assert "Acme Robotics" not in header.split('<details class="picker">')[0]
     assert 'class="picker"' in page and "↳ Initech Labs" in page and "All clients" in page
-    assert 'title="Needs you"' not in page, "Acme's decision isn't Initech's to-do"
-    assert 'title="Needs you"' in board.get("/?client=Acme+Robotics").text
+    assert 'aria-label="Needs you' not in page, "Acme's decision isn't Initech's to-do"
+    assert 'aria-label="Needs you' in board.get("/?client=Acme+Robotics").text
     r = board.get("/c/initech", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/?client=Initech"
     assert board.get("/c/nobody", follow_redirects=False).status_code == 404
@@ -871,3 +875,54 @@ def test_a_fresh_database_can_be_asked_its_sign_in_mode(tmp_path, monkeypatch):
     assert auth.mode() in ("local", "oidc", "none")
     auth.check_bind("0.0.0.0") if auth.mode() != "none" else None
     sso.forget()
+
+
+def test_the_number_and_the_card_show_the_same_things_and_each_can_be_settled(board):
+    """The number beside Today says what it counts and links to the card, which lists all of it:
+    the decision in full, time suggested weeks ago, people a session suggested. Settling them
+    clears the number."""
+    from ledger import timetrack
+
+    old = datetime.now(UTC) - timedelta(days=20)
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        work.record_decision(db, "api", tracker_id="ACME-9", text="Ship it on Friday", source="mcp")
+        timetrack.propose(db, "api", old, old + timedelta(minutes=30), None, "Design review")
+        service.set_people(db, "Acme Robotics", "", False, sessions=True, source="board")
+        service.propose_person(db, "Acme Robotics", "tech lead", "Sam", source="mcp")
+    url = "/?client=Acme+Robotics"
+    page = board.get(url).text
+    assert (
+        'aria-label="Needs you: 1 decision to post to your tracker, 1 suggested time entry to keep '
+        'or drop, 1 suggested person to confirm">3<'
+    ) in page
+    assert 'href="/?client=Acme%20Robotics#needs-you"' in page and 'id="needs-you"' in page
+    card = page[page.index('id="needs-you"') : page.index("<h2>Next</h2>")]
+    assert "Ship it on Friday" in card and "1 suggested time entry" in card and "tech lead" in card
+    day = old.astimezone(ZoneInfo(settings().timezone)).date()
+    assert f"/time/{day}?client=" in card, "straight to the day it's on"
+    with session() as db:
+        (d,) = work.unposted(db, [service.find(db, "api").id])
+    board.post(f"/decisions/{d['id']}/posted", data={"next": url})
+    page = board.get(url).text
+    assert "Ship it on Friday" not in page and "decision to post" not in page
+
+
+def test_the_users_clicks_work_past_the_sessions_limit_and_today_says_what_happened(
+    board, monkeypatch
+):
+    """The hourly limit is for sessions. In a busy hour the user's own buttons still work, and
+    the Today page shows the message, also when something was refused."""
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        d = work.record_decision(db, "api", tracker_id="ACME-9", text="Ship it", source="mcp")
+        db.flush()
+        n = d.id
+    monkeypatch.setattr(settings(), "writes_per_hour", 0)
+    form = {"next": "/?client=Acme+Robotics"}
+    page = board.post(f"/decisions/{n}/posted", data=form).text
+    assert 'role="status">Marked as posted.<' in page and "Ship it" not in page
+    page = board.post(f"/decisions/{n}/posted", data=form).text
+    assert "already marked posted" in page, "a refusal is shown, never silent"
+    for path in ("/standups", "/people", "/projects", "/projects/api", "/time", "/time-week"):
+        assert 'role="status">Hello<' in board.get(f"{path}?client=Acme+Robotics&note=Hello").text
