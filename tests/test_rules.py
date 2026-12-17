@@ -88,3 +88,19 @@ def test_a_title_said_as_what_you_were_doing():
     assert as_doing("Production deploy") == "Production deploy"
     assert as_doing("Okta sync fills groups") == "Okta sync fills groups"
     assert as_doing("CI release install") == "CI release install"
+
+
+def test_roles_shown_with_names_only_where_listed():
+    from ledger.rules import with_names
+
+    people = {"platform owner": "Sam", "CISO": "Lee", "team lead": "Priya"}
+    text = (
+        "Waits on the platform owner; the ciso and the Team Lead disagree. "
+        "Platform owner (Sam) said so."
+    )
+    assert with_names(text, people) == (
+        "Waits on the platform owner (Sam); the ciso (Lee) and the Team Lead (Priya) disagree. "
+        "Platform owner (Sam) said so."
+    )
+    assert with_names("Ask TechOps.", people) == "Ask TechOps."
+    assert with_names("Ask the platform owner.", {}) == "Ask the platform owner."

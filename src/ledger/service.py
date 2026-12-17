@@ -310,6 +310,51 @@ def _hhmm(text: str) -> str:
     return f"{int(m[1]):02d}:{m[2]}"
 
 
+PEOPLE_KEY = "client_people"
+
+
+def people(db: Session, client: str | None) -> dict:
+    """A client's optional people list: {"show": whether names appear next to roles, "people":
+    {role: name}}. Empty and off unless the user keeps one."""
+    raw = _meta_json(db, PEOPLE_KEY).get((client or "").lower()) or {}
+    return {"show": bool(raw.get("show")), "people": dict(raw.get("people") or {})}
+
+
+def people_shown(db: Session, client: str | None) -> dict[str, str]:
+    """The role -> name pairs to show for a client right now ({} when off or empty)."""
+    p = people(db, client)
+    return p["people"] if p["show"] else {}
+
+
+def set_people(db: Session, client: str, text: str, show: bool, *, source: str) -> str:
+    """A client's people list from lines of "role = name" (blank to clear), and whether names
+    show next to roles. Names appear only when shown; what's stored in notes stays roles."""
+    name = _spelled(db, client)
+    pairs: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        role, sep, person = line.partition("=")
+        role, person = " ".join(role.split()), " ".join(person.split())
+        if not sep or not role or not person:
+            raise WriteRefused(f"Each line reads role = name: {line.strip()!r}.")
+        check_text("role", role, limit=60)
+        check_text("name", person, limit=60)
+        pairs[role] = person
+    if len(pairs) > 40:
+        raise WriteRefused("At most 40 people per client.")
+    table = _meta_json(db, PEOPLE_KEY)
+    if pairs or show:
+        table[name.lower()] = {"show": bool(show and pairs), "people": pairs}
+    else:
+        table.pop(name.lower(), None)
+    check_cap(db)
+    _set_meta_json(db, PEOPLE_KEY, table)
+    log(db, source, "people", None, f"{name}: {len(pairs)} people, names {'on' if show else 'off'}")
+    db.commit()
+    return name
+
+
 NO_BRANCH_TICKETS_KEY = "no_branch_tickets"
 
 

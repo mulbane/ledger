@@ -670,3 +670,84 @@ def test_a_parents_projects_include_its_sub_clients(board):
     page = board.get("/projects?client=Initech").text
     assert 'href="/projects/site"' in page and 'href="/projects/labs-app"' in page
     assert "↳ Initech Labs" in page.split('href="/projects/labs-app"')[1][:200]
+
+
+def test_a_client_people_list_is_optional_and_shows_names_next_to_roles(board):
+    """Off by default: notes show roles. With a list and "show names" on, the notes on the board
+    show "role (Name)"; the stored notes keep roles; off again, names disappear."""
+    from datetime import date as _d
+
+    from ledger import service, work
+    from ledger.db import session
+
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        work.save_standup(
+            db,
+            "Acme Robotics",
+            _d.today(),
+            yesterday="Paired with the platform owner.",
+            today="Ask the team lead.",
+            blockers="None.",
+            source="mcp",
+        )
+        db.commit()
+    page = board.get("/standups?client=Acme+Robotics").text
+    assert "the platform owner." in page and "(Sam)" not in page
+    r = board.post(
+        "/clients/setup",
+        data={
+            "client": "Acme Robotics",
+            "people": "platform owner = Sam\nteam lead = Priya",
+            "show_names": "on",
+            "next": "/standups?client=Acme+Robotics",
+        },
+    )
+    assert r.status_code in (200, 303)
+    page = board.get("/standups?client=Acme+Robotics").text
+    assert "the platform owner (Sam)." in page and "the team lead (Priya)." in page
+    with session() as db:
+        assert service.people(db, "Acme Robotics")["people"] == {
+            "platform owner": "Sam",
+            "team lead": "Priya",
+        }
+        n = work.todays_notes(db, "Acme Robotics")
+        assert "(Sam)" not in (n["notes"].yesterday if n.get("notes") else ""), "stored as roles"
+    board.post(
+        "/clients/setup",
+        data={"client": "Acme Robotics", "people": "platform owner = Sam", "next": "/"},
+    )
+    assert "(Sam)" not in board.get("/standups?client=Acme+Robotics").text, "show names off"
+
+
+def test_the_today_page_opens_before_the_meeting_with_notes_already_saved(board, s):
+    """The morning job saves notes before the meeting: the Today page still opens, and says
+    when the meeting is."""
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+
+    from ledger import service, work
+    from ledger.db import session
+
+    today = _dt.now(ZoneInfo(s.timezone)).date()
+    with session() as db:
+        service.add_project(db, "api", client="Acme Robotics", dirs=["api"])
+        service.set_standup_days(
+            db,
+            "Acme Robotics",
+            ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            source="t",
+            time="23:59",
+        )
+        work.save_standup(
+            db,
+            "Acme Robotics",
+            today,
+            yesterday="Shipped retries.",
+            today="Docs.",
+            blockers="None.",
+            source="mcp",
+        )
+        db.commit()
+    r = board.get("/?client=Acme+Robotics")
+    assert r.status_code == 200 and "updates until 11:59pm" in r.text

@@ -23,7 +23,7 @@ from .. import __version__, config, connect, service, spent, sso, timetrack, tok
 from ..config import settings
 from ..db import session
 from ..models import ActivityEvent, Handoff, TimeEntry
-from ..rules import short_title
+from ..rules import short_title, with_names
 from ..sources import claude_code, codex
 from . import auth
 
@@ -77,6 +77,18 @@ def _bold(text) -> Markup:
 
 
 templates.env.filters["bold"] = _bold
+
+
+def _named(text, client) -> str:
+    """Standup text with names next to roles, when the client's people list is on."""
+    if not text or not client:
+        return text or ""
+    with session() as db:
+        people = service.people_shown(db, client)
+    return with_names(text, people) if people else text
+
+
+templates.env.filters["named"] = _named
 templates.env.globals["settings"] = settings
 templates.env.globals["ALL"] = timetrack.ALL
 
@@ -210,6 +222,7 @@ def _client_setup(client: str | None) -> dict | None:
             "subs": service.sub_clients(db, client),
             "standup_days": sorted(service.standup_weekdays(db, client)),
             "schedule": service.standup_schedule(db, client),
+            "people": service.people(db, client),
             "weekdays": service.WEEKDAYS,
             "projects": [p.name for p in timetrack.mine(db, client) if (p.client or "") == client],
             "others": [c for c in _client_names(db) if c not in (client, timetrack.NO_CLIENT)],
@@ -420,6 +433,10 @@ def home(request: Request, day: str | None = None):
                 else None,
                 "notes": todays.get("notes") if todays else None,
                 "standup_open": before,
+                # When the meeting is: the draft (or saved notes) update until then.
+                "meeting": work.cutoff(today, db, chosen)
+                if chosen not in (timetrack.NO_CLIENT, timetrack.ALL)
+                else None,
                 "decisions": work.unposted(db, ids),
                 "questions": questions,
                 "loose_questions": [
@@ -618,6 +635,10 @@ async def client_setup(request: Request):
                     raise service.WriteRefused("The start date reads YYYY-MM-DD.") from None
                 service.set_standup_days(
                     db, name, days, source="board", every=every, start=start, time=time
+                )
+            if "people" in f:
+                service.set_people(
+                    db, name, f.get("people") or "", f.get("show_names") == "on", source="board"
                 )
         note = "Saved."
     except service.WriteRefused as e:

@@ -596,3 +596,18 @@ def as_doing(title: str) -> str:
     if word in _TITLE_VERBS and plain:
         return _ing(word) + (" " + rest if rest else "")
     return title  # its first word may be a name ("Okta sync"): left as written
+
+
+def with_names(text: str | None, people: dict[str, str]) -> str:
+    """Roles in standup text shown with the person's name, when the user keeps a list for the
+    client: "waits on the platform owner" -> "waits on the platform owner (Sam)". Longest role
+    first, whole words, any case; a role already followed by "(" is left alone. The stored text
+    keeps roles only."""
+    out = text or ""
+    for role in sorted(people, key=len, reverse=True):
+        name = people[role]
+        if not role or not name:
+            continue
+        pattern = re.compile(r"(?i)\b(" + re.escape(role) + r")\b(?!\s*\()")
+        out = pattern.sub(lambda m, n=name: f"{m.group(1)} ({n})", out)
+    return out

@@ -96,10 +96,10 @@
     </section>
     {% if c.todays %}<section class="card">
       <details class="standup" {% if c.standup_open %}open{% endif %}>
-        <summary class="section-title"><h2>Standup</h2><span class="why">{% if c.standup_open %}updates until {{ c.todays.until|clock }}{% else %}show{% endif %}{% if setup %} <button type="button" class="gear" data-dialog="dlg-standup" title="Standup days" aria-label="Standup days">⚙</button>{% endif %}</span></summary>
+        <summary class="section-title"><h2>Standup</h2><span class="why">{% if c.standup_open %}updates until {{ c.meeting|clock }}{% else %}show{% endif %}{% if setup %} <button type="button" class="gear" data-dialog="dlg-standup" title="Standup days" aria-label="Standup days">⚙</button>{% endif %}</span></summary>
         {% if c.notes %}{% set n = c.notes %}{% include "_notes.html" %}
         {% else %}{% set n = c.todays.draft %}
-          <div class="notes"><div class="text">{% for title, text, cls in (("Wins", n.wins, "wins"), (n.since or "Yesterday", n.yesterday, ""), ("Today", n.today, ""), ("Blockers", n.blockers, ""), ("Notes for questions", n.details, "notes-q")) %}{% if text %}<div class="{{ cls }}"><h3>{{ title }}</h3><pre>{{ text|bold }}</pre></div>{% endif %}{% endfor %}</div>
+          <div class="notes"><div class="text">{% for title, text, cls in (("Wins", n.wins, "wins"), (n.since or "Yesterday", n.yesterday, ""), ("Today", n.today, ""), ("Blockers", n.blockers, ""), ("Notes for questions", n.details, "notes-q")) %}{% if text %}<div class="{{ cls }}"><h3>{{ title }}</h3><pre>{{ text|named(c.name)|bold }}</pre></div>{% endif %}{% endfor %}</div>
           <div class="actions" style="margin-top:12px"><button type="button" onclick="navigator.clipboard.writeText(this.closest('.notes').querySelector('.text').innerText).then(()=>{this.textContent='Copied'})">Copy</button></div></div>
         {% endif %}
         <p class="why"><a href="/standups?client={{ c.name|urlencode }}">past days</a></p>

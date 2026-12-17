@@ -1,6 +1,6 @@
 {# One day's standup notes, with Copy. `n`: a StandupNote. #}
 <div class="notes">
-  <div class="text">{% for title, text, cls in (("Wins", n.wins, "wins"), ("Yesterday", n.yesterday, ""), ("Today", n.today, ""), ("Blockers", n.blockers, ""), ("Notes for questions", n.details, "notes-q")) %}{% if text %}<div class="{{ cls }}"><h3>{{ title }}</h3><pre>{{ text|bold }}</pre></div>{% endif %}{% endfor %}</div>
+  <div class="text">{% for title, text, cls in (("Wins", n.wins, "wins"), ("Yesterday", n.yesterday, ""), ("Today", n.today, ""), ("Blockers", n.blockers, ""), ("Notes for questions", n.details, "notes-q")) %}{% if text %}<div class="{{ cls }}"><h3>{{ title }}</h3><pre>{{ text|named(n.client)|bold }}</pre></div>{% endif %}{% endfor %}</div>
   <div class="actions" style="margin-top:12px"><button type="button" onclick="navigator.clipboard.writeText(this.closest('.notes').querySelector('.text').innerText).then(()=>{this.textContent='Copied'})">Copy</button>
   <span class="why">Saved {{ n.saved_at|when }}{% if (n.saved_by or "").startswith("ledger") %}. Written by Ledger at the meeting time from its own records: no session wrote these, so nothing was checked against the tracker or the code host.{% endif %}</span></div>
 </div>

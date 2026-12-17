@@ -19,6 +19,13 @@ client's meeting time (⚙ on the Standup card; `standup_cutoff`, 10:30, by defa
 saved as that day's notes, unless a session saved better ones first, and the notes say Ledger wrote
 them. Past notes are on the Standups page, and each new standup starts from the last one's Today.
 
+**Names, if you want them.** Notes, handoffs and questions name people by role ("the platform
+owner"), never by name. If you'd rather see who that is, keep a people list for the client
+(**⚙ NAME settings → People**, one `role = name` per line) and tick **Show names next to roles**:
+the standup notes on the board, and what `standup` gives a session, show "the platform owner
+(Sam)". What's stored stays roles, so changing or clearing the list changes every note at once.
+It's off, and empty, unless you set it; untick it before taking a screenshot.
+
 **A better one from a session.** Ask a session for "today's standup": it calls `standup`, writes it
 up with the tracker's titles and what changed in the code host, and saves it with `save_standup`
 once you approve. Or have one do it every morning on its own: see

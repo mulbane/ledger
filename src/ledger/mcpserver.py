@@ -19,6 +19,7 @@ from mcp.types import ToolAnnotations
 from . import service, timetrack, tokens, work
 from .config import settings
 from .db import session
+from .rules import with_names
 
 READ = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
@@ -192,12 +193,17 @@ def build(*, trusted: bool = False) -> MCPServer:
                 keys = ("wins", "yesterday", "today", "blockers", "details")
                 facts["todays_notes"] = {
                     "state": t["state"],
-                    **(
-                        {k: getattr(n, k) for k in keys}
-                        if n
-                        else {k: t["draft"][k] for k in keys[:4]}
-                    ),
+                    **({k: getattr(n, k) for k in keys} if n else {k: t["draft"][k] for k in keys}),
                 }
+            # The user's optional people list for this client: roles stay roles in what's
+            # stored; shown with names where the user turned that on.
+            people = service.people_shown(db, service.client_name(db, client))
+            if people:
+                facts["people"] = people
+                notes = facts.get("todays_notes") or {}
+                for k in ("wins", "yesterday", "today", "blockers", "details"):
+                    if notes.get(k):
+                        notes[k] = with_names(notes[k], people)
             return facts
 
         return run(ctx, fn)

@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.3
+
+- **Fix:** on a standup day, once notes were saved before the meeting time (as a morning job
+  does), the Today page failed to open. It now shows "updates until" the meeting.
+- **Names next to roles, optional, per client.** A people list (`role = name`) in the client's
+  settings, with **Show names next to roles**: the standup notes on the board and from
+  `standup` show "the platform owner (Sam)". Stored notes keep roles. Off and empty by default.
+
 ## 0.3.2
 
 - The standup draft reads better: a title that starts with a verb is said as what you were doing
