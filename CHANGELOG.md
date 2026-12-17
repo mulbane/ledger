@@ -4,6 +4,11 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.7
+
+- **A tab icon you can find:** a bold white L on bright green, on every page including sign-in.
+  Ledger had none, so browsers showed a blank one.
+
 ## 0.3.6
 
 - **The number beside Today says what it counts.** Hover over it for what's waiting ("1 decision

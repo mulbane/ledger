@@ -14,7 +14,7 @@ from urllib.parse import quote, unquote, urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from sqlalchemy import select
@@ -118,6 +118,23 @@ app.get("/auth/login")(auth.oidc_login)
 app.get("/auth/callback")(auth.oidc_callback)
 app.get("/auth/logout")(auth.logout)
 app.get("/auth/signed-out", response_class=HTMLResponse)(auth.signed_out)
+
+
+#: The tab icon: a bold L on bright green, so the tab is easy to find among others at 16px.
+FAVICON = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<rect width="32" height="32" rx="7" fill="#0e9f6e"/>'
+    '<path d="M11 6.5V25h12" fill="none" stroke="#fff" stroke-width="5.5"/></svg>'
+)
+
+
+@app.get("/favicon.svg")
+@app.get("/favicon.ico")
+def favicon():
+    """Open without sign-in, like the sign-in page that shows it; cached for a day."""
+    return Response(
+        FAVICON, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"}
+    )
 
 
 @app.get("/healthz", response_class=PlainTextResponse)

@@ -926,3 +926,18 @@ def test_the_users_clicks_work_past_the_sessions_limit_and_today_says_what_happe
     assert "already marked posted" in page, "a refusal is shown, never silent"
     for path in ("/standups", "/people", "/projects", "/projects/api", "/time", "/time-week"):
         assert 'role="status">Hello<' in board.get(f"{path}?client=Acme+Robotics&note=Hello").text
+
+
+def test_favicon_open_without_sign_in(anonymous):
+    """The tab icon loads before sign-in (the sign-in page shows it), under both names."""
+    for path in ("/favicon.svg", "/favicon.ico"):
+        r = anonymous.get(path, follow_redirects=False)
+        assert r.status_code == 200, path
+        assert r.headers["content-type"].startswith("image/svg+xml")
+        assert r.text.startswith("<svg")
+    page = anonymous.get("/login")
+    assert '<link rel="icon" href="/favicon.svg"' in page.text
+
+
+def test_every_page_links_the_favicon(board):
+    assert '<link rel="icon" href="/favicon.svg"' in board.get("/").text

@@ -42,9 +42,19 @@ SESSION = "ledger_session"
 LOGIN = "ledger_login"
 LOGIN_SECONDS = 600
 MODES = ("local", "oidc", "none")
-#: Never behind sign-in: machine endpoints (their own tokens), the sign-in pages themselves and
-#: the Connect page's setup scripts (which hold no token).
-OPEN = ("/healthz", "/api/", "/auth/", "/mcp", "/login", "/logout", "/setup", "/connect/")
+#: Never behind sign-in: machine endpoints (their own tokens), the sign-in pages themselves, the
+#: tab icon, and the Connect page's setup scripts (which hold no token).
+OPEN = (
+    "/healthz",
+    "/favicon.",
+    "/api/",
+    "/auth/",
+    "/mcp",
+    "/login",
+    "/logout",
+    "/setup",
+    "/connect/",
+)
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 log = logging.getLogger("ledger")
