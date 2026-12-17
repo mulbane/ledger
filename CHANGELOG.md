@@ -19,6 +19,7 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
   shows what was done, or why it wasn't.
 - **People is one compact list** instead of a large card each: name, role, handles and note on a
   line or two, with questions folded. Suggested people can be confirmed there too.
+- New screenshots.
 
 ## 0.3.5
 
