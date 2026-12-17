@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     Double,
@@ -160,6 +161,34 @@ class ActivityEvent(Base):
     tracker_id: Mapped[str | None] = mapped_column(String(20))
     branch_label: Mapped[str | None] = mapped_column(String(20))  # only when there's no ticket
     source: Mapped[str] = mapped_column(String(10), default="live")  # live | import
+
+
+class TokenUse(Base):
+    """The tokens one reply used, read from the session's own record by the importer: counts
+    and the model only, never anything said. Matched to a project by folder and to a ticket by
+    branch, as activity is, so tokens follow the same client, project and ticket as time."""
+
+    __tablename__ = "token_use"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    #: The reply's own id from its tool ("claude:msg_…", "codex:<session>:<time>"), so
+    #: importing the same session again changes nothing.
+    key: Mapped[str] = mapped_column(String(200), unique=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    tool: Mapped[str] = mapped_column(String(10))  # claude | codex
+    session_id: Mapped[str] = mapped_column(String(100))
+    model: Mapped[str] = mapped_column(String(80))
+    fast: Mapped[bool] = mapped_column(Boolean, default=False)
+    dir: Mapped[str] = mapped_column(String(200))
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), index=True
+    )
+    tracker_id: Mapped[str | None] = mapped_column(String(20))
+    input: Mapped[int] = mapped_column(BigInteger, default=0)  # not cached
+    cache_write_5m: Mapped[int] = mapped_column(BigInteger, default=0)
+    cache_write_1h: Mapped[int] = mapped_column(BigInteger, default=0)
+    cache_read: Mapped[int] = mapped_column(BigInteger, default=0)
+    output: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class TimeEntry(Base):

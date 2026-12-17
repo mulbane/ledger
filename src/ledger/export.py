@@ -24,6 +24,7 @@ from .models import (
     StandupNote,
     Ticket,
     TimeEntry,
+    TokenUse,
 )
 
 MAX_DAYS = 366
@@ -54,6 +55,7 @@ TABLES = [
     Estimate,
     EnteredDay,
     ActivityEvent,
+    TokenUse,
 ]
 
 
@@ -184,3 +186,76 @@ def everything(db: Session, client: str | None = None) -> dict:
         "client": client,
         "tables": data,
     }
+
+
+TOKEN_COLUMNS = [
+    "client",
+    "project",
+    "model",
+    "replies",
+    "input",
+    "cache_write_5m",
+    "cache_write_1h",
+    "cache_read",
+    "output",
+    "api_usd",
+    "subscription_share_usd",
+]
+
+
+def tokens_csv(db: Session, client: str | None, start: date, end: date) -> str:
+    """Tokens per project and model for a range of days: the counts, the cost at API prices and
+    the share of the subscription (blank when none is set)."""
+    from sqlalchemy import select as sel
+
+    from . import tokenuse
+    from .timetrack import _tz, day_bounds, mine
+
+    t = tokenuse.summary(db, client, start, end)  # checks the range, and the months' totals
+    lo, hi = day_bounds(start)[0], day_bounds(end)[1]
+    ids = {p.id: p for p in mine(db, client)}
+    table, plans, tz = tokenuse.prices(db), tokenuse.subscription(db), _tz()
+    rows: dict = {}
+    for r in db.scalars(sel(TokenUse).where(TokenUse.at >= lo, TokenUse.at < hi)):
+        p = ids.get(r.project_id)
+        if client != timetrack.ALL and p is None:
+            continue
+        key = (p.client if p else "", p.name if p else f"not matched: {r.dir}", r.model)
+        x = rows.setdefault(
+            key,
+            {
+                **dict.fromkeys(tokenuse.COUNTS, 0),
+                "replies": 0,
+                "api": 0.0,
+                "share": 0.0,
+                "priced": True,
+            },
+        )
+        for k in tokenuse.COUNTS:
+            x[k] += getattr(r, k)
+        x["replies"] += 1
+        c = tokenuse.cost(r, table)
+        if c is None:
+            x["priced"] = False
+            continue
+        x["api"] += c
+        month = r.at.astimezone(tz).strftime("%Y-%m")
+        fee, total = tokenuse.fee_for(plans, month), t["months"][month]["api_usd"]
+        if fee is not None and total > 0:
+            x["share"] += fee * c / total
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(TOKEN_COLUMNS)
+    for (cl, proj, model), x in sorted(rows.items()):
+        w.writerow(
+            [
+                cl,
+                proj,
+                model,
+                x["replies"],
+                *(x[k] for k in tokenuse.COUNTS),
+                f"{x['api']:.2f}" if x["priced"] else "",
+                f"{x['share']:.2f}" if plans and x["priced"] else "",
+            ]
+        )
+    return out.getvalue()

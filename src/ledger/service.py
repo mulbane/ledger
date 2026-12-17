@@ -653,19 +653,22 @@ def add_project(
 
 
 def claim_folders(db: Session, p: Project) -> int:
-    """Activity already recorded in this project's folders, that matched no project then (the
-    project didn't exist yet, or didn't list the folder), moves to it."""
+    """Activity (and tokens) already recorded in this project's folders, that matched no project
+    then (the project didn't exist yet, or didn't list the folder), moves to it."""
     from sqlalchemy import update
 
     from .models import ActivityEvent
 
     if not p.dirs:
         return 0
+    from .tokenuse import claim
+
     r = db.execute(
         update(ActivityEvent)
         .where(ActivityEvent.project_id.is_(None), ActivityEvent.dir.in_(p.dirs))
         .values(project_id=p.id)
     )
+    claim(db, list(p.dirs), p.id)  # their tokens move with them
     return r.rowcount or 0
 
 

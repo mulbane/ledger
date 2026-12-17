@@ -679,7 +679,7 @@ def keep(db: Session, entry_id: int, keep_it: bool) -> None:
 
 def assign(db: Session, folder: str, project: str) -> int:
     """A folder that matched nothing belongs to `project`: remembered on the project, and its
-    time, past and future, moves with it."""
+    time and tokens, past and future, move with it."""
     p = writable(db, project)
     dirs = list(p.dirs or [])
     if folder.lower() not in {d.lower() for d in dirs}:
@@ -692,6 +692,9 @@ def assign(db: Session, folder: str, project: str) -> int:
     ):
         e.project_id = p.id
         moved += 1
+    from .tokenuse import claim
+
+    claim(db, [folder], p.id)  # and its tokens
     return moved
 
 

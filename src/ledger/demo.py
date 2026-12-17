@@ -443,6 +443,7 @@ def _seed(db: Session) -> str:
         source=SOURCE,
         note="reviews webhook and payment changes",
     )
+    n_tokens = _seed_tokens(db, today, tz)
     # A user to open the board with. Only ever made by seeding: never use it for real data.
     from . import users
 
@@ -452,5 +453,72 @@ def _seed(db: Session) -> str:
         demo_user = " and a sign-in user demo / demo"
     return (
         f"seeded {len(PROJECTS)} projects for 4 made-up clients, {n_handoffs} handoffs, "
-        f"{n_events} activity events, 2 decisions, 3 questions and 2 standups{demo_user}"
+        f"{n_events} activity events, {n_tokens} replies' token counts, 2 decisions, "
+        f"3 questions and 2 standups{demo_user}"
     )
+
+
+#: Made-up token use per project: (folder, ticket, replies a working day, model).
+TOKEN_WORK = [
+    ("billing-api", "ACME-42", 34, "claude-opus-5-5"),
+    ("billing-api", "ACME-43", 12, "claude-sonnet-5-5"),
+    ("mobile-app", "MOB-7", 16, "claude-opus-5-5"),
+    ("data-pipeline", "GLX-104", 14, "claude-sonnet-5-5"),
+    ("initech-site", "", 6, "claude-haiku-5-5"),
+    ("labs-app", "", 18, "claude-opus-5-5"),
+    ("scratch-notes", "", 3, "claude-sonnet-5-5"),
+]
+
+
+def _seed_tokens(db: Session, today: date, tz) -> int:
+    """Two months of made-up token counts, the same every time, and a made-up subscription."""
+    import random
+
+    from .models import TokenUse
+    from .rules import ticket_in_branch
+    from .service import _set_meta_json
+    from .timetrack import _project_for
+    from .tokenuse import SUBSCRIPTION_KEY
+
+    if db.scalar(select(TokenUse.id).where(TokenUse.key.like("demo:%")).limit(1)):
+        return 0  # seeded before (--force)
+    rnd = random.Random(42)
+    n = 0
+    start = today.replace(day=1) - timedelta(days=40)
+    d = start
+    while d <= today:
+        if d.weekday() < 5:
+            for w, (folder, ticket, per_day, model) in enumerate(TOKEN_WORK):
+                p = _project_for(db, folder)
+                for i in range(rnd.randint(per_day // 2, per_day)):
+                    at = datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(
+                        hour=9 + i % 8, minute=(i * 7) % 60
+                    )
+                    if at > datetime.now(tz):
+                        continue
+                    db.add(
+                        TokenUse(
+                            key=f"demo:{w}:{d}:{i}",
+                            at=at,
+                            tool="claude",
+                            session_id=f"demo-{folder}-{d}",
+                            model=model,
+                            fast=False,
+                            dir=folder,
+                            project_id=p.id if p else None,
+                            tracker_id=ticket_in_branch(ticket) if ticket else None,
+                            input=rnd.randint(2, 40),
+                            cache_write_5m=0,
+                            cache_write_1h=rnd.randint(500, 12_000),
+                            cache_read=rnd.randint(30_000, 160_000),
+                            output=rnd.randint(150, 2_500),
+                        )
+                    )
+                    n += 1
+        d += timedelta(days=1)
+    from .service import _meta_json
+
+    if not _meta_json(db, SUBSCRIPTION_KEY):  # never over one you set
+        first = start.replace(day=1).strftime("%Y-%m")
+        _set_meta_json(db, SUBSCRIPTION_KEY, {"plans": [{"from": first, "usd": 100.0}]})
+    return n

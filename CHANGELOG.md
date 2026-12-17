@@ -4,6 +4,18 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.8
+
+- **Tokens and what they cost.** The importer that reads session transcripts for time now also
+  sends each reply's token counts and model (never anything said), subagents included, each
+  counted once. They go with the same client, project and ticket as the time. A new **Tokens**
+  page (from the week view) shows any range of days per project and per model, at API prices and
+  as each one's share of your subscription: what you pay per month, split by what each client
+  used that month. Prices start as the published Claude API prices and are yours to edit; CSV
+  export, and a `token_use` tool for sessions. See [tokens](docs/tokens.md).
+- **Upgrading:** run the Connect command again on each machine so its importer sends counts,
+  then run the importer once to bring in past sessions.
+
 ## 0.3.7
 
 - **A tab icon you can find:** a bold white L on bright green, on every page including sign-in.

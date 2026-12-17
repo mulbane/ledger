@@ -430,6 +430,42 @@ def build(*, trusted: bool = False) -> MCPServer:
 
         return run(ctx, fn)
 
+    @server.tool(annotations=READ, structured_output=False)
+    def token_use(ctx: Context, client: str, start: str = "", end: str = "") -> str:
+        """Tokens a client's sessions used from `start` to `end` (YYYY-MM-DD, inclusive; this
+        month so far by default), for a client or every client together ("all"): per project
+        and per model, the cost at API prices, and each one's share of the user's subscription
+        when they've said what they pay (null otherwise). Counts only, never anything said."""
+        from . import tokenuse
+
+        def fn(db):
+            today = _today()
+            a = _date.fromisoformat(start) if start else today.replace(day=1)
+            b = _date.fromisoformat(end) if end else today
+            t = tokenuse.summary(db, _client_or_all(db, client), a, b)
+
+            def row(x, name):
+                return {
+                    name: x.get(name),
+                    "replies": x["replies"],
+                    **{k: x[k] for k in tokenuse.COUNTS},
+                    "api_usd": round(x["api_usd"], 2),
+                    "subscription_share_usd": round(x["share_usd"], 2)
+                    if t["subscription"]
+                    else None,
+                }
+
+            return {
+                "start": a.isoformat(),
+                "end": b.isoformat(),
+                "total": {k: v for k, v in row(t["total"], "x").items() if k != "x"},
+                "projects": [row(x, "project") for x in t["projects"]],
+                "models": [row(x, "model") for x in t["models"]],
+                "models_without_a_price": t["unpriced"],
+            }
+
+        return run(ctx, fn)
+
     @server.tool(annotations=WRITE, structured_output=False)
     def mark_entered(
         ctx: Context,

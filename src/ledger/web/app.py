@@ -1025,6 +1025,28 @@ async def api_activity_batch(request: Request):
             raise HTTPException(400, str(ex)) from None
 
 
+@app.post("/api/usage/batch")
+async def api_usage_batch(request: Request):
+    """Replies' token counts the importer read from session transcripts: counts and the model,
+    never anything said. Needs an API token."""
+    from .. import tokenuse
+
+    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
+        raise HTTPException(401, "bearer token required")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "JSON body required") from None
+    records = body.get("records") if isinstance(body, dict) else None
+    if not isinstance(records, list):
+        raise HTTPException(400, "records: a list")
+    with session() as db:
+        try:
+            return tokenuse.record_batch(db, [r for r in records if isinstance(r, dict)])
+        except service.WriteRefused as ex:
+            raise HTTPException(400, str(ex)) from None
+
+
 @app.get("/api/time/hook.sh")
 def time_hook():
     """The Claude Code hook. Holds no token and no folder mapping."""
@@ -1131,6 +1153,89 @@ def time_week_page(request: Request, of: str | None = None):
             titles=work.titles(db, [p.id for p in service.projects(db)]),
             name_to_id={p.name: p.id for p in service.projects(db)},
         )
+
+
+def _token_range(rng: str, start: str, end: str) -> tuple[date, date, str]:
+    """The days a Tokens page covers: a named range, or start and end."""
+    today = _day(None)
+    if start or end:
+        a = date.fromisoformat(start) if start else today.replace(day=1)
+        b = date.fromisoformat(end) if end else today
+        return a, b, "custom"
+    first = today.replace(day=1)
+    if rng == "week":
+        return today - timedelta(days=today.weekday()), today, rng
+    if rng == "last-month":
+        last = first - timedelta(days=1)
+        return last.replace(day=1), last, rng
+    if rng == "30":
+        return today - timedelta(days=29), today, rng
+    if rng == "year":
+        return today.replace(month=1, day=1), today, rng
+    return first, today, "month"
+
+
+@app.get("/tokens", response_class=HTMLResponse)
+def tokens_page(request: Request, range: str = "month", start: str = "", end: str = ""):
+    """What a client's sessions used, per project and model, at API prices and as a share of
+    your subscription, for a range of days."""
+    from .. import tokenuse
+
+    try:
+        a, b, rng = _token_range(range, start, end)
+    except ValueError:
+        a, b, rng = _token_range("month", "", "")
+    with session() as db:
+        chosen, names = _pick_client(request, db, allow_all=True)
+        note = ""
+        try:
+            t = tokenuse.summary(db, chosen, a, b)
+        except service.WriteRefused as e:
+            a, b, rng = _token_range("month", "", "")
+            t, note = tokenuse.summary(db, chosen, a, b), str(e)
+        return _page(
+            request,
+            "tokens.html",
+            page="time",
+            t=t,
+            rng=rng,
+            client=chosen,
+            client_names=names,
+            prices_text=tokenuse.prices_text(tokenuse.prices(db)),
+            subscription_text=tokenuse.subscription_text(db),
+            total_tokens=tokenuse.total_tokens,
+            **({"note": note} if note else {}),
+        )
+
+
+@app.post("/tokens/prices")
+async def tokens_prices(request: Request):
+    from .. import tokenuse
+
+    f = await _form(request)
+    try:
+        with session() as db:
+            who = auth.actor(request)
+            n = tokenuse.set_prices(db, f.get("prices", ""), source=f"board:{who}"[:50])
+        note = f"Saved prices for {n} models." if n else "Back to the published prices."
+    except service.WriteRefused as e:
+        note = str(e)
+    return _back_to_page(f, "/tokens", note)
+
+
+@app.post("/tokens/subscription")
+async def tokens_subscription(request: Request):
+    from .. import tokenuse
+
+    f = await _form(request)
+    try:
+        with session() as db:
+            who = auth.actor(request)
+            n = tokenuse.set_subscription(db, f.get("subscription", ""), source=f"board:{who}"[:50])
+        note = "Saved." if n else "Subscription cleared."
+    except service.WriteRefused as e:
+        note = str(e)
+    return _back_to_page(f, "/tokens", note)
 
 
 @app.post("/time/{day}/entered")
@@ -1418,6 +1523,28 @@ def export_time(
         return PlainTextResponse(str(e), status_code=400)
     who = f"{project}-" if project else ""
     name = f"ledger-time-{who}{a.isoformat()}-to-{b.isoformat()}.csv"
+    return PlainTextResponse(
+        text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@app.get("/export/tokens.csv")
+def export_tokens(request: Request, start: str = "", end: str = "", client: str = ""):
+    """Tokens per project and model for a range of days, at API prices and as a share of the
+    subscription, as CSV."""
+    from .. import export
+
+    today = _day(None)
+    try:
+        a = date.fromisoformat(start) if start else today.replace(day=1)
+        b = date.fromisoformat(end) if end else today
+        with session() as db:
+            text = export.tokens_csv(db, client or None, a, b)
+    except (ValueError, service.WriteRefused) as e:
+        return PlainTextResponse(str(e), status_code=400)
+    name = f"ledger-tokens-{a.isoformat()}-to-{b.isoformat()}.csv"
     return PlainTextResponse(
         text,
         media_type="text/csv",

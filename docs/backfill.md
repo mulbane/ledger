@@ -7,7 +7,8 @@ where each ticket stood. Both are safe to run more than once; nothing is counted
 
 Your coding assistant keeps a transcript of every session on your machine. The importer reads
 them and sends Ledger only when each prompt and reply happened, in which folder, and the ticket
-from the branch name. It never sends what was said.
+from the branch name, plus each reply's token counts ([tokens](tokens.md)). It never sends what
+was said.
 
 After connecting (Settings → Connect), run on the machine where you code:
 
@@ -16,7 +17,7 @@ python3 ~/.claude/hooks/ledger-import.py --since 2026-01-05     # Claude Code
 python3 ~/.codex/hooks/ledger-import.py --since 2026-01-05      # Codex
 ```
 
-- **How far back:** at most `backfill_days` (60 by default). Claude Code deletes transcripts after
+- **How far back:** time at most `backfill_days` (60 by default); token counts from any time. Claude Code deletes transcripts after
   30 days unless you've changed `cleanupPeriodDays`, so do this soon.
 - **More than one Claude Code config** (`CLAUDE_CONFIG_DIR`, e.g. one per employer): run it once
   per config, with that variable set, e.g.

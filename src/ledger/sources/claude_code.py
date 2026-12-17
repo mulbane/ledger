@@ -6,7 +6,9 @@ board's URL filled in. They hold no token: each reads it from a file on the mach
 when `CLAUDE_CONFIG_DIR` is set, else `~/.ledger-token`.
 
 What is sent, per prompt and per finished reply: the event, the repo's folder name, the branch
-name (the server keeps only the ticket id in it) and the session id. Never anything said.
+name (the server keeps only the ticket id in it) and the session id. And per reply, its token
+counts and model (`message.usage`, once per message id, since a reply's counts are written on
+several lines), from the session's transcript and its subagents'. Never anything said.
 """
 
 from __future__ import annotations
@@ -107,7 +109,8 @@ IMPORT = (
     r'''#!/usr/bin/env python3
 """Ledger's history importer for Claude Code. Reads session transcripts and sends, per turn,
 only: when the user prompted, when the reply finished, the repo folder, the branch and the
-session id. Never anything said. Safe to run again: Ledger skips what it already has.
+session id; and per reply, its token counts and model (subagents' too). Never anything said.
+Safe to run again: Ledger skips what it already has.
 
   python3 ledger-import.py                    # every transcript in $CLAUDE_CONFIG_DIR
   python3 ledger-import.py --since 2026-01-01
@@ -116,6 +119,7 @@ session id. Never anything said. Safe to run again: Ledger skips what it already
 import argparse, glob, json, os, sys, urllib.request
 
 URL = "__URL__/api/activity/batch"
+USAGE_URL = "__URL__/api/usage/batch"
 SKIP = ("<task-notification", "<local-command-stdout", "<cross-session-message", "<system-reminder",
         "<artifact-content-authored-by-others")
 # Messages from automation, not the person: a finished task, another session, or the notice added
@@ -194,6 +198,71 @@ def events(path, since):
     return out
 
 
+def usage(path, since):
+    "Each reply's token counts, once per message id (its lines repeat them)."
+    out = {}
+    for line in open(path, errors="replace"):
+        if '"usage"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        m = d.get("message")
+        if d.get("type") != "assistant" or not isinstance(m, dict):
+            continue
+        u, mid, ts = m.get("usage"), m.get("id"), d.get("timestamp")
+        if not isinstance(u, dict) or not mid or not ts or ts < since:
+            continue
+        model = m.get("model") or ""
+        if not model or model.startswith("<"):
+            continue  # Claude Code's own placeholder replies, not a model's
+        cc = u.get("cache_creation") if isinstance(u.get("cache_creation"), dict) else {}
+        n = lambda v: v if isinstance(v, int) and v > 0 else 0
+        w5, w1 = n(cc.get("ephemeral_5m_input_tokens")), n(cc.get("ephemeral_1h_input_tokens"))
+        if not cc:
+            w5 = n(u.get("cache_creation_input_tokens"))  # older transcripts: one figure
+        rec = {"key": "claude:" + mid, "tool": "claude", "at": ts, "model": model,
+               "fast": u.get("speed") == "fast",
+               "session_id": d.get("sessionId") or os.path.basename(path)[:-6],
+               "dir": folder(d.get("cwd")), "branch": d.get("gitBranch") or "",
+               "input": n(u.get("input_tokens")), "cache_write_5m": w5, "cache_write_1h": w1,
+               "cache_read": n(u.get("cache_read_input_tokens")),
+               "output": n(u.get("output_tokens"))}
+        if mid in out:  # the same reply again: keep its first time, its largest counts
+            old = out[mid]
+            rec["at"] = old["at"]
+            for k in ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output"):
+                rec[k] = max(rec[k], old[k])
+        out[mid] = rec
+    return list(out.values())
+
+
+def send(url, items, key, token, optional=False):
+    "Post in batches; (added, skipped), or None when Ledger couldn't take them."
+    added = skipped = 0
+    for i in range(0, len(items), 1000):
+        body = json.dumps({key: items[i:i + 1000]}).encode()
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        try:
+            r = json.load(urllib.request.urlopen(req, timeout=60))
+        except urllib.error.HTTPError as e:
+            if optional and e.code == 404:
+                return (0, 0)  # a Ledger from before token counts: time still goes in
+            why = "the token was refused" if e.code == 401 else f"HTTP {e.code}"
+            print(f"ledger: {url} answered {why}. Nothing was lost; run this again once it's "
+                  "fixed.", file=sys.stderr)
+            return None
+        except (urllib.error.URLError, OSError) as e:
+            print(f"ledger: couldn't reach Ledger at {url} ({getattr(e, 'reason', e)}). Nothing "
+                  "was lost: your sessions are still on disk, so run this again when it's up.",
+                  file=sys.stderr)
+            return None
+        added, skipped = added + r["added"], skipped + r["skipped"]
+    return added, skipped
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--since", default="")
@@ -201,29 +270,25 @@ def main():
     args = a.parse_args()
     cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     token = ledger_token()
-    files = ([args.transcript] if args.transcript
-             else glob.glob(os.path.join(cfg, "projects", "*", "*.jsonl")))
+    if args.transcript:
+        files = [args.transcript]
+        subagents = glob.glob(os.path.join(args.transcript[:-6], "subagents", "*.jsonl"))
+    else:
+        files = glob.glob(os.path.join(cfg, "projects", "*", "*.jsonl"))
+        subagents = glob.glob(os.path.join(cfg, "projects", "*", "*", "subagents", "*.jsonl"))
     evs = [e for f in files for e in events(f, args.since)]
-    added = skipped = 0
-    for i in range(0, len(evs), 1000):
-        body = json.dumps({"events": evs[i:i + 1000]}).encode()
-        req = urllib.request.Request(URL, data=body, method="POST", headers={
-            "Authorization": "Bearer " + token, "Content-Type": "application/json"})
-        try:
-            r = json.load(urllib.request.urlopen(req, timeout=60))
-        except urllib.error.HTTPError as e:
-            why = "the token was refused" if e.code == 401 else f"HTTP {e.code}"
-            print(f"ledger: {URL} answered {why}. Nothing was lost; run this again once it's "
-                  "fixed.", file=sys.stderr)
-            return 1
-        except (urllib.error.URLError, OSError) as e:
-            print(f"ledger: couldn't reach Ledger at {URL} ({getattr(e, 'reason', e)}). Nothing "
-                  "was lost: your sessions are still on disk, so run this again when it's up.",
-                  file=sys.stderr)
-            return 1
-        added, skipped = added + r["added"], skipped + r["skipped"]
-    print(f"{len(files)} transcripts, {len(evs)} events: {added} added, "
-          f"{skipped} already there or out of range")
+    used = {}
+    for f in files + subagents:
+        for rec in usage(f, args.since):
+            used.setdefault(rec["key"], rec)  # a resumed session repeats earlier replies
+    got = send(URL, evs, "events", token)
+    if got is None:
+        return 1
+    tok = send(USAGE_URL, list(used.values()), "records", token, optional=True)
+    if tok is None:
+        return 1
+    print(f"{len(files)} transcripts, {len(evs)} events: {got[0]} added, {got[1]} already there "
+          f"or out of range; {len(used)} replies' token counts: {tok[0]} added")
 
 
 if __name__ == "__main__":

@@ -13,12 +13,16 @@ The importer reads Codex's session logs (`$CODEX_HOME/sessions/YYYY/MM/DD/rollou
 line is `{"timestamp", "type", "payload"}`. It uses only:
   - `session_meta`: `payload.id`, `payload.cwd` and `payload.git.branch`;
   - `event_msg` with `payload.type` `task_started` (a prompt) and `task_complete` (a finished
-    reply), at the line's `timestamp`.
+    reply), at the line's `timestamp`;
+  - `turn_context`: `payload.model`, and `event_msg` `token_count`: `payload.info.
+    total_token_usage`, the session's running totals. Each reading's tokens are the change
+    since the one before, so a repeated reading counts nothing.
 Codex says this format isn't a stable interface, so everything else is ignored, and lines that
 can't be used are skipped and counted, never fatal.
 
 What is sent, per prompt and per finished reply: the event, the repo's folder name, the branch
-name (the server keeps only the ticket id in it) and the session id. Never anything said.
+name (the server keeps only the ticket id in it) and the session id; and the token counts and
+model from those readings. Never anything said.
 """
 
 from __future__ import annotations
@@ -110,6 +114,7 @@ Codex's log format isn't a stable interface: lines this can't use are skipped an
 import argparse, glob, json, os, sys, urllib.request
 
 URL = "__URL__/api/activity/batch"
+USAGE_URL = "__URL__/api/usage/batch"
 TURNS = {"task_started": "prompt", "task_complete": "stop"}
 '''
     + _TOKEN
@@ -164,6 +169,79 @@ def events(path, since):
     return out, skipped, turns
 
 
+def usage(path, since):
+    "Token counts: each token_count reading's change from the one before, in the log's session."
+    out, ctx, model, last = [], None, "", None
+    for line in open(path, errors="replace"):
+        if '"session_meta"' not in line and '"turn_context"' not in line and (
+                '"token_count"' not in line):
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        p = d.get("payload") if isinstance(d, dict) else None
+        if not isinstance(p, dict):
+            continue
+        if d.get("type") == "session_meta":
+            sid = text(p.get("id")) or text(p.get("session_id"))
+            if sid and (ctx is None or ctx["session_id"] == sid):
+                git = p.get("git") if isinstance(p.get("git"), dict) else {}
+                ctx = {"dir": folder(text(p.get("cwd"))), "branch": text(git.get("branch")),
+                       "session_id": sid}
+        elif d.get("type") == "turn_context":
+            model = text(p.get("model")) or model
+        elif d.get("type") == "event_msg" and p.get("type") == "token_count":
+            info = p.get("info") if isinstance(p.get("info"), dict) else {}
+            tot = info.get("total_token_usage")
+            ts = text(d.get("timestamp"))
+            if not isinstance(tot, dict) or not ctx or not ts:
+                continue
+            n = lambda k: tot.get(k) if isinstance(tot.get(k), int) else 0
+            now = {"in": n("input_tokens"), "cached": n("cached_input_tokens"),
+                   "write": n("cache_write_input_tokens"), "out": n("output_tokens")}
+            prev = last or dict.fromkeys(now, 0)
+            last = now
+            if now["in"] < prev["in"]:  # the totals started over: take this reading whole
+                prev = dict.fromkeys(now, 0)
+            dif = {k: max(0, now[k] - prev[k]) for k in now}
+            if not any(dif.values()) or ts < since or not model:
+                continue
+            out.append({"key": f"codex:{ctx['session_id']}:{ts}", "tool": "codex", "at": ts,
+                        "model": model, "session_id": ctx["session_id"], "dir": ctx["dir"],
+                        "branch": ctx["branch"],
+                        # Codex's input includes what was cached and what was written to cache.
+                        "input": max(0, dif["in"] - dif["cached"] - dif["write"]),
+                        "cache_write_5m": dif["write"], "cache_write_1h": 0,
+                        "cache_read": dif["cached"], "output": dif["out"]})
+    return out
+
+
+def send(url, items, key, token, optional=False):
+    "Post in batches; (added, skipped), or None when Ledger couldn't take them."
+    added = skipped = 0
+    for i in range(0, len(items), 1000):
+        body = json.dumps({key: items[i:i + 1000]}).encode()
+        req = urllib.request.Request(url, data=body, method="POST", headers={
+            "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        try:
+            r = json.load(urllib.request.urlopen(req, timeout=60))
+        except urllib.error.HTTPError as e:
+            if optional and e.code == 404:
+                return (0, 0)  # a Ledger from before token counts: time still goes in
+            why = "the token was refused" if e.code == 401 else f"HTTP {e.code}"
+            print(f"ledger: {url} answered {why}. Nothing was lost; run this again once it's "
+                  "fixed.", file=sys.stderr)
+            return None
+        except (urllib.error.URLError, OSError) as e:
+            print(f"ledger: couldn't reach Ledger at {url} ({getattr(e, 'reason', e)}). Nothing "
+                  "was lost: your sessions are still on disk, so run this again when it's up.",
+                  file=sys.stderr)
+            return None
+        added, skipped = added + r["added"], skipped + r["skipped"]
+    return added, skipped
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--since", default="")
@@ -173,10 +251,11 @@ def main():
     token = ledger_token()
     files = ([args.transcript] if args.transcript else
              sorted(glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl"))))
-    evs, unusable = [], 0
+    evs, used, unusable = [], [], 0
     for f in files:
         try:
             found, skipped, turns = events(f, args.since)
+            used += usage(f, args.since)
         except OSError as e:
             print(f"ledger: couldn't read {f} ({e.strerror}); skipped it", file=sys.stderr)
             continue
@@ -184,26 +263,15 @@ def main():
             print(f"ledger: no turns found in {f}", file=sys.stderr)
         evs += found
         unusable += skipped
-    added = skipped = 0
-    for i in range(0, len(evs), 1000):
-        body = json.dumps({"events": evs[i:i + 1000]}).encode()
-        req = urllib.request.Request(URL, data=body, method="POST", headers={
-            "Authorization": "Bearer " + token, "Content-Type": "application/json"})
-        try:
-            r = json.load(urllib.request.urlopen(req, timeout=60))
-        except urllib.error.HTTPError as e:
-            why = "the token was refused" if e.code == 401 else f"HTTP {e.code}"
-            print(f"ledger: {URL} answered {why}. Nothing was lost; run this again once it's "
-                  "fixed.", file=sys.stderr)
-            return 1
-        except (urllib.error.URLError, OSError) as e:
-            print(f"ledger: couldn't reach Ledger at {URL} ({getattr(e, 'reason', e)}). Nothing "
-                  "was lost: your sessions are still on disk, so run this again when it's up.",
-                  file=sys.stderr)
-            return 1
-        added, skipped = added + r["added"], skipped + r["skipped"]
-    print(f"{len(files)} session logs, {len(evs)} events: {added} added, "
-          f"{skipped} already there or out of range; {unusable} unrecognised lines skipped")
+    got = send(URL, evs, "events", token)
+    if got is None:
+        return 1
+    tok = send(USAGE_URL, used, "records", token, optional=True)
+    if tok is None:
+        return 1
+    print(f"{len(files)} session logs, {len(evs)} events: {got[0]} added, {got[1]} already there "
+          f"or out of range; {unusable} unrecognised lines skipped; {len(used)} token readings: "
+          f"{tok[0]} added")
 
 
 if __name__ == "__main__":

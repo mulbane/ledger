@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{# What a client's sessions used, per project and model: at API prices, and as a share of what you
+   pay for your subscription. #}
+{% macro n(x) %}{% if x >= 1000000000 %}{{ "%.1f"|format(x / 1000000000) }}B{% elif x >= 1000000 %}{{ "%.1f"|format(x / 1000000) }}M{% elif x >= 1000 %}{{ "%.0f"|format(x / 1000) }}k{% else %}{{ x }}{% endif %}{% endmacro %}
+{% macro usd(x) %}${{ "{:,.2f}".format(x) }}{% endmacro %}
+{% macro work(x) %}{{ n(x.input + x.cache_write_5m + x.cache_write_1h + x.output) }}{% endmacro %}
+{% set q = "client=" ~ (client|urlencode) %}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}
+  <h1>Tokens</h1>
+  <p class="sub">{% for key, label in [("week", "This week"), ("month", "This month"), ("last-month", "Last month"), ("30", "Last 30 days"), ("year", "This year")] %}{% if rng == key %}<strong>{{ label }}</strong>{% else %}<a href="/tokens?range={{ key }}&{{ q }}">{{ label }}</a>{% endif %} · {% endfor %}{{ t.start.strftime("%b %-d") }} to {{ t.end.strftime("%b %-d, %Y") }} · <a href="/export/tokens.csv?start={{ t.start }}&end={{ t.end }}&{{ q }}">Download CSV</a></p>
+  <form class="sub range" method="get" action="/tokens"><input type="hidden" name="client" value="{{ client or '' }}">
+    <label>From <input type="date" name="start" value="{{ t.start }}"></label> <label>to <input type="date" name="end" value="{{ t.end }}"></label> <button class="small" type="submit">Show</button></form>
+</div>
+{% endblock %}
+{% block body %}
+<section class="card">
+  <div class="section-title"><h2>Total</h2><span class="why"><a href="#" data-dialog="dlg-prices">⚙ prices</a> · <a href="#" data-dialog="dlg-subscription">⚙ subscription</a></span></div>
+  {% if not t.total.replies %}<p class="why">No token counts in these days{% if client and client != ALL %} for {{ client }}{% endif %}. They come from the same importer as your time, after every reply, once Ledger is 0.3.8 or later and the machine's hook was set up again from <a href="/settings#connect">Connect</a>. To bring in past sessions, run the importer once (<a href="https://github.com/mulbane/ledger/blob/main/docs/tokens.md">how</a>).</p>
+  {% else %}
+  <div class="stats">
+    <div><span class="why">Input and output</span><strong>{{ work(t.total) }}</strong><span class="why">tokens, cache writes included</span></div>
+    <div><span class="why">Cache reads</span><strong>{{ n(t.total.cache_read) }}</strong><span class="why">tokens, much cheaper</span></div>
+    <div><span class="why">At API prices</span><strong>{{ usd(t.total.api_usd) }}</strong><span class="why">what it would cost on the API</span></div>
+    <div><span class="why">Share of your subscription</span>{% if t.subscription %}<strong>{{ usd(t.total.share_usd) }}</strong><span class="why">what it cost you</span>{% else %}<strong>–</strong><span class="why"><a href="#" data-dialog="dlg-subscription">Say what you pay</a> to see it</span>{% endif %}</div>
+  </div>
+  <p class="why">{{ t.total.replies }} replies. {% if t.subscription %}Each month's subscription is split across everything you did that month, every client, by API-price cost{% if t.months|length %}: {% for m, x in t.months.items() %}{{ m }} {% if x.fee is not none %}{{ usd(x.fee) }} over {{ usd(x.api_usd) }} of API-price use{% else %}no subscription set{% endif %}{{ "; " if not loop.last }}{% endfor %}{% endif %}.{% endif %}
+  {% if t.unpriced %} No price for {{ t.unpriced|join(", ") }}: {{ "its" if t.unpriced|length == 1 else "their" }} tokens are counted but not in the dollar figures (<a href="#" data-dialog="dlg-prices">add a price</a>).{% endif %}</p>
+  {% endif %}
+</section>
+{% if t.total.replies %}
+<section class="card">
+  <h2>By project</h2>
+  <div class="scroll-x"><table class="tokens"><thead><tr><th>Project</th><th class="num">Tokens</th><th class="num">API price</th>{% if t.subscription %}<th class="num">Your cost</th>{% endif %}</tr></thead><tbody>
+  {% for x in t.projects %}<tr><td>{% if x.matched %}{{ x.project }}{% if client == ALL and x.client %} <span class="why">{{ x.client }}</span>{% endif %}{% else %}<span class="why">{{ x.project }}</span>{% endif %}</td><td class="num">{{ work(x) }}<br><span class="why">{{ n(x.cache_read) }} cached</span></td><td class="num">{{ usd(x.api_usd) }}</td>{% if t.subscription %}<td class="num"><strong>{{ usd(x.share_usd) }}</strong></td>{% endif %}</tr>{% endfor %}
+  </tbody>{% if t.projects|length > 1 %}<tfoot><tr><td>Total</td><td class="num">{{ work(t.total) }}</td><td class="num">{{ usd(t.total.api_usd) }}</td>{% if t.subscription %}<td class="num">{{ usd(t.total.share_usd) }}</td>{% endif %}</tr></tfoot>{% endif %}</table></div>
+  {% if t.projects|rejectattr("matched")|list %}<p class="why">"Not matched" folders belong to no project yet: assign them on the Time page and their tokens move with their time.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>By model</h2>
+  <div class="scroll-x"><table class="tokens"><thead><tr><th>Model</th><th class="num">Tokens</th><th class="num">API price</th>{% if t.subscription %}<th class="num">Your cost</th>{% endif %}</tr></thead><tbody>
+  {% for x in t.models %}<tr><td><code>{{ x.model }}</code></td><td class="num">{{ work(x) }}<br><span class="why">{{ n(x.cache_read) }} cached</span></td><td class="num">{{ usd(x.api_usd) if x.model not in t.unpriced else "no price" }}</td>{% if t.subscription %}<td class="num">{{ usd(x.share_usd) }}</td>{% endif %}</tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endif %}
+{% set here = request.url.path ~ ("?" ~ request.url.query if request.url.query else "") %}
+<dialog id="dlg-prices" aria-labelledby="dlg-prices-h">
+  <div class="dlg-head"><h2 id="dlg-prices-h">Prices</h2><form method="dialog"><button class="small" aria-label="Close">Close</button></form></div>
+  <form method="post" action="/tokens/prices" class="stack">
+    <input type="hidden" name="next" value="{{ here }}">
+    <p class="why">USD per million tokens, one model per line: <code>model: input, 5-minute cache write, 1-hour cache write, cache read, output</code>, then optionally <code>| fast x2</code> (fast mode's multiplier) and <code>| over 100000: …</code> (rates for a prompt over that many tokens). A model id matches the longest line it starts with. {% if t.prices_saved %}These are yours.{% else %}These are the published Claude API prices as of Dec 17, 2026; add your other tools' models (Codex's, for one).{% endif %} Changes apply to the past too. Save it empty to go back to the published prices.</p>
+    <textarea name="prices" rows="14" spellcheck="false">{{ prices_text }}</textarea>
+    <button type="submit">Save</button>
+  </form>
+</dialog>
+<dialog id="dlg-subscription" aria-labelledby="dlg-subscription-h">
+  <div class="dlg-head"><h2 id="dlg-subscription-h">Your subscription</h2><form method="dialog"><button class="small" aria-label="Close">Close</button></form></div>
+  <form method="post" action="/tokens/subscription" class="stack">
+    <input type="hidden" name="next" value="{{ here }}">
+    <p class="why">What you pay per month, in USD, from a month on: <code>2026-11: 200</code>. Add a line when it changes; for more than one subscription, their sum. Each month's amount is split across everything you did that month, by API-price cost, so each client and project gets its share.</p>
+    <textarea name="subscription" rows="4" spellcheck="false" placeholder="2026-11: 200">{{ subscription_text }}</textarea>
+    <button type="submit">Save</button>
+  </form>
+</dialog>
+{% endblock %}

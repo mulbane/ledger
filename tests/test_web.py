@@ -165,6 +165,7 @@ def test_mcp_over_http_needs_a_token_and_records_handoffs(board):
         "answer_question",
         "time_day",
         "time_week",
+        "token_use",
         "mark_entered",
         "settle_possible",
         "record_time",
