@@ -9,10 +9,12 @@ up", not "ACME-42: sent to review". Where no session gave an update, Ledger fall
 state and roughly how long was spent.
 
 **The draft.** On each standup day Ledger keeps a draft for each client on the Today page, with a
-Copy button: **Wins** (done or sent to review), **Yesterday** (what moved and where the time
-went), **Today** (a review to follow up, the ticket in progress, what's next) and **Blockers**.
-Each line is the ticket's short title in bold, then what the session said about it ("**Webhook
-retries.** Failed deliveries now retry three times."); the ticket ids are under **Details**. At the
+Copy button. It says what the day was about overall rather than walking through tickets:
+**Yesterday** leads with what took most of the time and what came of it ("**Most of yesterday
+went to retry webhooks.** Failed deliveries now retry three times.") and names what else moved;
+**Today** is the main thing next; **Blockers** what waits on someone. **Notes for questions**,
+not spoken, has a line per ticket (where it stands, the time on it, the last update, what's
+next) and the time split, for when someone asks. At the
 client's meeting time (⚙ on the Standup card; `standup_cutoff`, 10:30, by default) the draft is
 saved as that day's notes, unless a session saved better ones first, and the notes say Ledger wrote
 them. Past notes are on the Standups page, and each new standup starts from the last one's Today.

@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.1
+
+- **Standups summarize the day.** The built-in draft says what the day was about overall (what
+  took most of the time, what came of it, what else moved) instead of a line per ticket, and
+  has **Notes for questions**, not spoken: a line per ticket (where it stands, time on it, the
+  last update, what's next) and the time split, for when someone asks. No separate Wins: they
+  are part of the summary. The example standup prompt writes the same shape, from `time_day`.
+
 ## 0.3.0
 
 Checking a day takes one list and one yes.

@@ -214,7 +214,11 @@ def build(*, trusted: bool = False) -> MCPServer:
         details: str = "",
     ) -> str:
         """Save standup notes for a day (YYYY-MM-DD), only after the user approves them.
-        `wins`: the positives to lead with. `details`: short facts to answer likely questions.
+        `yesterday`: what the day was about overall (2-3 sentences, built from where the time
+        went, not ticket by ticket); `today`: the main thing next; `blockers`: what waits on
+        someone. `details`: notes for questions, not spoken: a line per ticket (where it stands,
+        what's left, what it waits on, the likely question answered), the time split, open
+        questions. `wins`: optional; usually part of `yesterday`.
         Saving again that day replaces them. Nothing that looks like a key, token, account
         number or ARN."""
 

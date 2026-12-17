@@ -380,19 +380,20 @@ def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
         t = work.todays_notes(db, "acme robotics", now=at(monday, 9, 0))
         d = t["draft"]
         assert t["state"] == "draft" and d["covers"] == friday.isoformat(), "Monday covers Friday"
-        # Each line: the thing in bold, then what happened; ticket ids go to Details.
-        assert d["wins"] == "**Webhook retries.** Done."
-        assert d["yesterday"] == "**ABC-2.** In progress.", "a blocked ticket is under Blockers"
-        assert d["today"] == "**ABC-2.** Keep going."
+        # A summary of the day, not a line per ticket; each ticket is in the notes for questions.
+        assert d["wins"] == ""
+        assert d["yesterday"].startswith("**Webhook retries: done.**"), d["yesterday"]
+        assert "Invoice rounding" not in d["yesterday"], "a blocked ticket is under Blockers"
+        assert d["today"] == "**ABC-2: keep going.**"
         assert d["blockers"] == "**Invoice rounding.** Blocked."
-        assert (
-            "ABC-1: Webhook retries" in d["details"] and "ABC-3: Invoice rounding" in d["details"]
-        )
-        spoken = (d["wins"], d["yesterday"], d["today"], d["blockers"])
+        assert "ABC-1 Webhook retries: done" in d["details"]
+        assert "ABC-3 Invoice rounding: blocked" in d["details"]
+        spoken = (d["yesterday"], d["today"], d["blockers"])
         assert sum(len(x.split()) for x in spoken) <= 60, "short enough to say"
     with session() as db:  # past the cutoff on a standup day: saved as the day's notes, once
         t = work.todays_notes(db, "acme robotics", now=at(monday, 10, 31))
-        assert t["state"] == "frozen" and t["notes"].wins == "**Webhook retries.** Done."
+        assert t["state"] == "frozen" and t["notes"].yesterday.startswith("**Webhook retries")
+        assert "ABC-1 Webhook retries" in t["notes"].details, "the notes for questions are kept"
     with session() as db:
         assert work.todays_notes(db, "acme robotics", now=at(monday, 11, 0))["state"] == "saved"
         assert db.query(StandupNote).count() == 1
@@ -418,9 +419,11 @@ def test_the_standup_limits_are_settings(s, monkeypatch):
                 db, "billing-api", tracker_id=f"ABC-{i}", state="done", source="x", at=d.isoformat()
             )
     with session() as db:
-        assert len(work.draft(db, "acme robotics", d + timedelta(days=1))["wins"].splitlines()) == 3
-        monkeypatch.setattr(s, "standup_wins", 1)
-        assert len(work.draft(db, "acme robotics", d + timedelta(days=1))["wins"].splitlines()) == 1
+        y = work.draft(db, "acme robotics", d + timedelta(days=1))["yesterday"]
+        assert y.count("(done)") == 3, "the summary names at most standup_yesterday others"
+        monkeypatch.setattr(s, "standup_yesterday", 1)
+        y = work.draft(db, "acme robotics", d + timedelta(days=1))["yesterday"]
+        assert y.count("(done)") == 1
 
 
 def test_the_standup_names_the_tickets_with_the_most_time_yesterday(s):
@@ -447,10 +450,11 @@ def test_the_standup_names_the_tickets_with_the_most_time_yesterday(s):
         timetrack.add_entry(db, "billing-api", at(13), at(13) + timedelta(minutes=40), "ABC-2")
     with session() as db:
         out = work.draft(db, "acme robotics", d + timedelta(days=1))
-    assert out["yesterday"].splitlines() == [
-        "**Production deploy.** About 3 hours, in progress.",
-        "**ABC-2.** About 45 minutes.",
-    ]
+    assert out["yesterday"] == (
+        "**Most of yesterday went to production deploy.** I also worked on ABC-2."
+    )
+    assert "ABC-1 Production deploy: in progress; about 3 hours" in out["details"]
+    assert out["details"].splitlines()[-1].startswith("Time: about 4 hours in all"), out["details"]
 
 
 def test_the_same_ticket_id_in_two_projects_stays_two_rows():
@@ -514,12 +518,13 @@ def test_the_standup_says_what_happened_not_ticket_states(s, monkeypatch):
             next_step="Add the retry for partial failures",
         )
         d = work.draft(db, "Acme Robotics", today)
-    assert "Webhooks now retry three times with backoff." in d["wins"], "its first clause"
-    assert "Merge once the payments team approves." in d["today"] or (
-        "Add the retry for partial failures." in d["today"]
-    )
+    assert d["yesterday"].startswith(
+        "**Retry webhooks: sent to review.** Webhooks now retry three times with backoff."
+    ), d["yesterday"]
+    assert "**Nightly export: add the retry for partial failures.**" in d["today"], d["today"]
     assert "Waiting on finance to choose the rounding rule." in d["blockers"]
-    assert "The export runs end to end on staging." in d["yesterday"]
+    assert "nightly export" in d["yesterday"].lower() or "Nightly export" in d["details"]
+    assert "The export runs end to end on staging" in d["details"], "for questions"
     for canned in ("follow up on the review", "keep going", "is blocked"):
         assert canned not in (d["today"] + d["blockers"]), canned
     with session() as db:
@@ -606,9 +611,10 @@ def test_restating_a_ticket_is_not_a_move_and_the_fallback_draft_stays_short(s):
         d = work.draft(db, "Acme Robotics", today)
     assert facts["day"] == friday.isoformat(), "the last day something really changed"
     assert [m["tracker_id"] for m in facts["moved"]] == ["ACME-1", "ACME-2"]
-    assert "Webhooks now retry three times with backoff" in d["wins"]
-    assert len(d["wins"].splitlines()[0]) < 160, d["wins"]
-    assert "ACME-2" not in d["yesterday"] and d["blockers"] != "None." and "ACME-2" in d["details"]
+    assert "Webhooks now retry three times with backoff" in d["yesterday"]
+    assert len(d["yesterday"]) < 200, d["yesterday"]
+    assert "Invoice rounding" not in d["yesterday"] and d["blockers"] != "None."
+    assert "ACME-2" in d["details"]
 
 
 def test_no_standup_is_saved_for_a_client_without_one(s):

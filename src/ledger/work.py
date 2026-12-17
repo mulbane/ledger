@@ -721,12 +721,14 @@ def say(t: dict, titles_by: dict, said: set | None = None) -> str:
 
 
 def draft(db: Session, client: str, today: date | None = None) -> dict:
-    """The standup for `today`, written from what Ledger holds, short enough to say in under a
-    minute. Plain code, no model.
+    """The standup for `today`, written from what Ledger holds. Plain code, no model: a fallback
+    for days no session wrote the notes.
 
-    Wins: done or sent to review on the last working day. Yesterday: the tickets with the most
-    time, with roughly how long. Today: a review to follow up, the ticket in progress, what's up
-    next. Blockers: blocked tickets, or None."""
+    The spoken part says what the day was about overall, from where the time went: **Yesterday**
+    leads with what took most of it and what came of it, then what else moved; **Today** the
+    main thing next; **Blockers** what waits on someone. **Notes for questions** (`details`),
+    not spoken, has one line per ticket (where it stands, the time on it, the last update, what's
+    next) and the time split, for when someone asks."""
     from . import timetrack
 
     s = settings()
@@ -735,113 +737,161 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
     facts = standup(db, client, today)
     name = client_name(db, client)
     mine = [p for p in projects(db) if p.client == name]
-    tix = tickets(db, [p.id for p in mine])
-    by = {(t["project"], t["tracker_id"]): t.get("title") for t in tix}
-    moved = {(m["project"], m["tracker_id"]): m for m in facts["moved"]}
     ids = [p.id for p in mine]
     pid = {p.name: p.id for p in mine}
+    tix = tickets(db, ids)
+    by = {(t["project"], t["tracker_id"]): t for t in tix}
     lines = latest_lines(db, ids)
 
-    def line(project: str, tid: str) -> dict:
+    def info(project: str, tid: str) -> dict:
         return lines.get((pid.get(project), tid), {})
 
-    def sentence(text: str) -> str:
-        """The first clause of a session's sentence, short enough to say: the draft is a
-        fallback for days no session wrote the standup. Capitalized, ending in a period."""
-        t = first_clause(text).strip().rstrip(".")
+    def title(project: str, tid: str | None) -> str:
+        t = by.get((project, tid)) or {}
+        return short_title(t.get("title"), s.title_words) or tid or "work without a ticket"
+
+    def sentence(text: str | None) -> str:
+        t = first_clause(text or "").strip().rstrip(".")
         return (t[:1].upper() + t[1:] + ".") if t else ""
 
-    named: dict = {}  # ticket id -> its short title, for Details
+    def lower(text: str) -> str:
+        return text[:1].lower() + text[1:] if text[:2] != text[:2].upper() else text
 
-    def lead(t: dict) -> str:
-        """A line's first part: the ticket's short title in bold (the thing itself), so it's
-        understood cold; the id goes to Details."""
-        key = (t.get("project"), t["tracker_id"])
-        title = short_title(t.get("title") or by.get(key), settings().title_words)
-        named.setdefault(t["tracker_id"], title)
-        return f"**{title or t['tracker_id']}.**"
-
-    blocked_keys = {(t["project"], t["tracker_id"]) for t in tix if t["state"] == "blocked"}
-
-    # What sessions said happened (one plain sentence per change) is the standup; Ledger's own
-    # wording (states, rough time) is only a fallback where no session said anything.
-    wins_ = []
-    for m in facts["moved"]:
-        if m["to"] in ("done", "in review"):
-            what = m.get("update") or SPOKEN.get(m["to"], m["to"])
-            wins_.append(f"{lead(m)} {sentence(what)}")
-    wins_ = wins_[: s.standup_wins]
-    yesterday: list[str] = []
-    covered: set = set()
+    # Where the time went over the day(s) covered.
+    spent: dict = {}
     if facts["day"]:
-        totals: dict = {}
         d = date.fromisoformat(facts["day"])
         end = date.fromisoformat(facts.get("until") or (d + timedelta(days=1)).isoformat())
         while d < end:
             for k, m in timetrack.day(db, name, d)["totals"]:
-                totals[k] = totals.get(k, 0) + m
+                spent[k] = spent.get(k, 0) + m
             d += timedelta(days=1)
-        spent = sorted(totals.items(), key=lambda kv: -kv[1])
-        for (project, tid), minutes in [x for x in spent if x[0][1]][: s.standup_yesterday]:
-            if (project, tid) in blocked_keys:
-                continue  # said under Blockers
-            m = moved.get((project, tid))
-            covered.add((project, tid))
-            who = lead({"tracker_id": tid, "project": project})
-            if m and m.get("update") and m["to"] not in ("done", "in review"):
-                yesterday.append(f"{who} {sentence(m['update'])}")
-            elif m and m["to"] in ("done", "in review"):
-                continue  # already a win
-            else:
-                change = f", {SPOKEN.get(m['to'], m['to'])}" if m else ""
-                yesterday.append(f"{who} {sentence(about(minutes) + change)}")
-    for m in facts["moved"]:  # moved with an update but no time in a session
-        k = (m["project"], m["tracker_id"])
-        if (
-            k not in covered
-            and k not in blocked_keys
-            and m.get("update")
-            and m["to"] not in ("done", "in review")
-        ):
-            yesterday.append(f"{lead(m)} {sentence(m['update'])}")
-    yesterday = yesterday[: s.standup_yesterday]
-    if not yesterday:
-        yesterday = [
-            f"{lead(m)} {sentence(SPOKEN.get(m['to'], m['to']))}"
-            for m in facts["moved"]
-            if m["to"] not in ("done", "in review", "blocked")
-        ][: s.standup_yesterday]
-    if not yesterday and not wins_ and facts.get("previous_notes"):
+    ranked = sorted(((k, m) for k, m in spent.items() if m > 0), key=lambda kv: -kv[1])
+    moved = {(m["project"], m["tracker_id"]): m for m in facts["moved"]}
+    covered = date.fromisoformat(facts["day"]) if facts["day"] else None
+    when = (
+        "yesterday"
+        if covered == today - timedelta(days=1)
+        else (f"{covered:%A}" if covered else "yesterday")
+    )
+
+    yesterday: list[str] = []
+    top = next(((k, m) for k, m in ranked if k[1]), None)
+    lead_key = None
+    if top:
+        lead_key = top[0]
+        what = sentence(info(*lead_key).get("update"))
+        yesterday.append(
+            f"**Most of {when} went to {lower(title(*lead_key))}.**" + (f" {what}" if what else "")
+        )
+    elif facts["moved"]:
+        # No time recorded: lead with what changed most (done or sent to review first).
+        m = sorted(facts["moved"], key=lambda m: m["to"] not in ("done", "in review"))[0]
+        lead_key = (m["project"], m["tracker_id"])
+        what = sentence(m.get("update") or info(*lead_key).get("update"))
+        yesterday.append(
+            f"**{title(*lead_key)}: {SPOKEN.get(m['to'], m['to'])}.**"
+            + (f" {what}" if what else "")
+        )
+    blocked = {(t["project"], t["tracker_id"]) for t in tix if t["state"] == "blocked"}
+    others = [k for k, _ in ranked if k[1] and k != lead_key and k not in blocked]
+    done = [
+        k
+        for k, m in moved.items()
+        if m["to"] in ("done", "in review") and k != lead_key and k not in others
+    ]
+    also = []
+    for k in [*others, *done][: s.standup_yesterday]:
+        state = moved.get(k, {}).get("to")
+        also.append(
+            lower(title(*k))
+            + (f" ({SPOKEN.get(state, state)})" if state in ("done", "in review") else "")
+        )
+    if also:
+        yesterday.append(
+            "I also worked on "
+            + ", ".join(also[:-1])
+            + (" and " if len(also) > 1 else "")
+            + also[-1]
+            + "."
+        )
+    if not yesterday and facts.get("previous_notes"):
         yesterday = [facts["previous_notes"]["today"]]
-    plan = [t for t in tix if t["state"] == "in review"][:1]
+
+    plan = [t for t in tix if t["state"] == "approved"][:1]
     plan += sorted(
         (t for t in tix if t["state"] in ("in progress", "started")),
         key=lambda t: t["touched"],
         reverse=True,
     )[:1]
+    plan += [t for t in tix if t["state"] == "in review"][:1]
     plan += [t for t in tix if t["state"] == "todo"][:1]
-    today_lines = []
-    for t in plan[: s.standup_today]:
-        nxt = line(t["project"], t["tracker_id"]).get("next")
-        canned = {"in review": "follow up on the review", "todo": "up next"}.get(
-            t["state"], "keep going"
+    today_line = []
+    if plan:
+        t = plan[0]
+        nxt = info(t["project"], t["tracker_id"]).get("next")
+        canned = {
+            "approved": "merge it",
+            "in review": "follow up on the review",
+            "todo": "start it",
+        }.get(t["state"], "keep going")
+        today_line.append(
+            f"**{title(t['project'], t['tracker_id'])}: {lower(sentence(nxt or canned))}**"
         )
-        today_lines.append(f"{lead(t)} {sentence(nxt or canned)}")
+        if len(plan) > 1:
+            today_line.append(f"Then {lower(title(plan[1]['project'], plan[1]['tracker_id']))}.")
+
     blockers = []
     for t in tix:
         if t["state"] == "blocked":
-            why = line(t["project"], t["tracker_id"]).get("update")
-            who = lead(t)
-            blockers.append(f"{who} {sentence(why)}" if why else f"{who} Blocked.")
+            why = sentence(info(t["project"], t["tracker_id"]).get("update"))
+            blockers.append(f"**{title(t['project'], t['tracker_id'])}.** {why or 'Blocked.'}")
+
+    # Notes for questions: every ticket that came up, then the time split and what's open.
+    notes = []
+    seen = set()
+    order = (
+        [k for k, _ in ranked if k[1]]
+        + list(moved)
+        + [
+            (t["project"], t["tracker_id"])
+            for t in tix
+            if t["state"] in ("blocked", "in review", "approved", "in progress")
+        ]
+    )
+    for k in order:
+        if k in seen or k not in by:
+            continue
+        seen.add(k)
+        t, li = by[k], info(*k)
+        bits = [t["state"]]
+        if spent.get(k):
+            bits.append(about(spent[k]))
+        if li.get("update"):
+            bits.append(first_clause(li["update"]))
+        if li.get("next"):
+            bits.append(f"next: {first_clause(li['next'])}")
+        if t.get("parent"):
+            bits.append(f"merged into {t['parent']}")
+        notes.append(f"{k[1]} {title(*k)}: " + "; ".join(bits) + ".")
+    if ranked:
+        total = sum(m for _, m in ranked)
+        split = ", ".join(f"{title(*k) if k[1] else k[0]} {about(m)}" for k, m in ranked[:4])
+        notes.append(f"Time: {about(total)} in all: {split}.")
+    for x in facts.get("unposted_decisions", []):
+        notes.append(f"Not posted yet: {x.get('tracker_id') or ''} {x.get('decision')}".strip())
+    for q in facts.get("open_questions", []):
+        notes.append(f"Open question for {q.get('ask') or 'someone'}: {q.get('question')}")
+
     return {
         "day": today.isoformat(),
         "covers": facts["day"],
         "since": _since(facts),
-        "wins": "\n".join(wins_),
-        "yesterday": "\n".join(yesterday),
-        "today": "\n".join(today_lines),
+        "wins": "",
+        "yesterday": " ".join(yesterday),
+        "today": " ".join(today_line),
         "blockers": "\n".join(blockers) or "None.",
-        "details": "\n".join(f"{tid}: {title}" if title else tid for tid, title in named.items()),
+        "details": "\n".join(notes),
     }
 
 
