@@ -414,7 +414,7 @@ def test_ai_usage_is_in_the_sidebar_of_every_page(board):
     q = "?client=Acme+Robotics"
     nav = 'href="/tokens?client=Acme%20Robotics">'
     pages = ("/", "/projects", "/projects/billing-api", "/standups", "/people", "/time")
-    for path in (*pages, "/time-week", "/tokens", "/settings"):
+    for path in (*pages, "/week", "/tokens", "/settings"):
         page = board.get(path + q).text
         # Twice: the sidebar, and the menu on a phone.
         links = [x for x in page.split("<a ") if "AI usage</a>" in x and 'class="nav' in x]
@@ -433,5 +433,5 @@ def test_a_day_and_a_week_link_to_their_own_usage(board):
     q = "client=Acme%20Robotics"
     day = board.get(f"/time/2026-03-04?{q}").text
     assert f'href="/tokens?start=2026-03-04&end=2026-03-04&{q}">AI usage</a>' in day
-    week = board.get(f"/time-week?of=2026-03-04&{q}").text
+    week = board.get(f"/week?of=2026-03-04&{q}").text
     assert f'href="/tokens?start=2026-03-02&end=2026-03-08&{q}">AI usage</a>' in week

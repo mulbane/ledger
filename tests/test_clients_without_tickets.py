@@ -47,5 +47,6 @@ def test_no_standup_and_projects_by_name_for_a_client_without_tickets(s, board):
     today = board.get("/?client=Home+Lab").text
     assert "<h2>Standup</h2>" not in today
     assert "No ticket" not in today and "media" in today
-    week = board.get("/time-week?client=Home+Lab").text
-    assert "By project" in week and "By ticket" not in week
+    week = board.get("/week?client=Home+Lab").text
+    assert ">media</a>" in week or ">dns</a>" in week, "at the same time: counted once"
+    assert "No ticket" not in week and 'class="t"' not in week

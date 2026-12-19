@@ -66,6 +66,8 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   until you're done with them.
 - **Standups** short enough to say out loud, ready on Today before the meeting: daily, weekly or
   every other week, per client. See [standups](docs/standups.md).
+- **The week** on one page, by client and project: hours, AI usage, which tickets were finished and
+  the latest on the others. See [the week](docs/time-tracking.md#the-week).
 - **Time per ticket** from session activity, rounded fairly, for whatever time tracker each client
   uses. Enter it by hand from the ready-made rows, or let a session do it. What was billed and what
   Ledger saw are both kept. See [time tracking](docs/time-tracking.md).
@@ -102,7 +104,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.3.9`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.0`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More
@@ -142,11 +144,16 @@ time that wasn't billed folded away.
 
 ![A day copied from the tracker](docs/screenshots/copied.jpg)
 
-**The week** of a company that doesn't work in tickets, with a product inside it (↳), and the
-client picker open: each page is about one client, so a screenshot names no other. Time by
-project, with a subtotal per client.
+**The week:** hours, AI usage and every ticket that moved, by client and project, with finished
+tickets first.
 
-![The week](docs/screenshots/clients.jpg)
+![The week by client and project](docs/screenshots/week.jpg)
+
+**A client inside another:** the week of a company that doesn't work in tickets, with a product
+inside it (↳), and the client picker open: each page is about one client, so a screenshot names
+no other.
+
+![A client inside another](docs/screenshots/clients.jpg)
 
 **Standups:** what the day was about, short enough to say out loud, with notes for when someone
 asks. People are named by role; keep a people list and their names show next to it.

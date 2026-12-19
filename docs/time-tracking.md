@@ -37,8 +37,8 @@ day. A billed row sits on whole steps, so it also says when its minutes really f
 it reads `time_day`, looks up what you were doing around each uncertain stretch and each
 branch-only row in its own session log, and shows you one list with a suggestion for each (keep,
 drop, or move to another ticket). Say yes, or fix what's wrong, and it applies the lot at once
-(`settle_day`). The week view is the backstop: it shows any day not entered yet, or changed
-since it was entered.
+(`settle_day`). [The week](#the-week) is the backstop: it shows any day not entered yet, or
+changed since it was entered.
 
 Time on a branch without a ticket (say `dev`) shows as **No ticket · on `dev`**. Only common base
 branch names are kept (`main`, `dev`, `develop`…); any other branch without a ticket shows as
@@ -49,6 +49,22 @@ Time in a folder that matches no project waits on the Time page under folders no
 you add the project, or add the folder to one, that time moves to it by itself.
 
 Starting out, or after time away? See [starting with your history](backfill.md).
+
+## The week
+
+**Week** in the sidebar (`/week`) shows everything done from Monday to Sunday, for one client or
+all of them: hours, tickets finished, [AI usage](tokens.md), and each day with its time and any
+proposals to review. Below that is a card per client, then its projects, with one row per ticket:
+
+- **Its state** at the end of the week, **the latest update** a session recorded that week, and its
+  hours. Finished tickets come first, then the rest by hours; after six, the others fold into one
+  line. Time without a ticket folds too.
+- **Which days are in the client's time tracker**, which aren't yet, and which changed since.
+- A client inside another is in its parent's card and counts in its total.
+
+A day that's in the tracker counts in the totals as it is there. Projects and tickets show
+Ledger's own record, so when the two differ, **Ledger's record** is shown beside the total. With
+**All clients**, folders that match no project are listed at the end.
 
 ## Rounding
 
@@ -70,7 +86,7 @@ each day. A day already entered keeps what was entered, and the carry continues 
 billed that day. A day copied from the tracker (which may hold meetings Ledger never saw) stands on
 its own: the carry starts again after it.
 
-Set these per client from **⚙ time tracker** on its Time page or week, or with
+Set these per client from **⚙ time tracker** on its Time or Week page, or with
 `ledger client tracker NAME --round 6 --round-mode nearest --carry`. The Time page shows the exact total
 next to the rounded one. A day already entered into the tracker keeps the rounding it was entered
 with, so changing the rule doesn't show it as changed.

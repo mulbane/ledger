@@ -4,6 +4,19 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.0
+
+- **A Week page.** Everything done in a week, by client and then project: hours, AI usage at API
+  prices and as a share of your subscription, and each ticket with where it stands, its latest
+  update and its time. Finished tickets come first; long lists fold. It's in the sidebar above
+  Time and replaces the old week view (`/time-week` takes you there). Each client's card says
+  which days are in its time tracker and which aren't yet.
+- **Totals that explain themselves.** When a day in the tracker differs from Ledger's own record,
+  the week's total is the tracker's, with "Ledger's record" beside it. All clients, and a client
+  with another inside it, now count days the same way, on the page and in the `time_week` tool:
+  before, they used Ledger's record.
+- Fixed: **Download CSV** under All clients gave an empty file.
+
 ## 0.3.9
 
 - **AI usage in the sidebar.** The token page has its own place in the sidebar, below Time, and is

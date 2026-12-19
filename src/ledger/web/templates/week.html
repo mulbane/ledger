@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{# Everything done in a week, by client and project: hours, AI usage, and each ticket. #}
+{% macro hm(m) %}{{ (m // 60)|int }}h {{ "%02d"|format((m % 60)|int) }}m{% endmacro %}
+{% macro usd(x) %}${{ "{:,.2f}".format(x) }}{% endmacro %}
+{% macro nums(x) %}<span class="nums">{% if x.minutes %}<b>{{ hm(x.minutes) }}</b>{% endif %}{% if x.usage.replies %}<b>{{ usd(x.usage.api_usd) }} API</b>{% if w.subscription %}<b>{{ usd(x.usage.share_usd) }} yours</b>{% endif %}{% endif %}</span>{% endmacro %}
+{% macro daylinks(days, c) %}{% for d in days %}<a href="/time/{{ d }}?client={{ c|urlencode }}">{{ d.strftime("%a") }}</a>{{ ", " if not loop.last }}{% endfor %}{% endmacro %}
+{% macro ticket(t) %}<div class="t"><span class="tid">{{ t.tracker_id }}</span><div>{{ t.title or "" }}{% if t.state %} <span class="st {{ t.state|replace(' ', '-') }}">{{ t.state }}</span>{% endif %}{% if t.latest %}<div class="why">{{ t.latest }}</div>{% endif %}</div><b>{{ hm(t.minutes) if t.minutes else "–" }}</b></div>{% endmacro %}
+{% set q = "client=" ~ (client|urlencode if client else "") %}
+{% block style %}
+  .days { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:8px; margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  .days > div { display:flex; flex-direction:column; gap:2px; align-items:flex-start; }
+  .days b, .nums, .t > b { font-variant-numeric:tabular-nums; }
+  .top { display:flex; justify-content:space-between; align-items:baseline; gap:4px 16px; flex-wrap:wrap; }
+  .top h2 { font-size:17px; margin:0; } .top h3 { font-size:15px; margin:0; overflow-wrap:anywhere; }
+  .nums { display:flex; flex-wrap:wrap; gap:0 14px; }
+  .wproj { border-top:1px solid var(--line); margin-top:14px; padding-top:14px; }
+  .wproj .nums { color:var(--muted); font-size:13px; }
+  .t { display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:12px; padding:8px 0; }
+  .t > div { min-width:0; overflow-wrap:anywhere; }
+  .t > b { font-weight:600; white-space:nowrap; }
+  .wproj summary { padding:6px 0; }
+  @media (max-width:800px) {
+    .days { grid-template-columns:minmax(0,1fr); }
+    .days > div { flex-direction:row; flex-wrap:wrap; gap:0 12px; align-items:baseline; }
+    .days > div > a { width:56px; } .days > div > b { width:64px; }
+    .t { grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; }
+    .t > .tid { grid-column:1 / -1; } .t > .tid:empty { display:none; }
+  }
+{% endblock %}
+{% block header %}
+<div class="head">{% include "_client_switch.html" %}
+  <h1>Week of {{ w.monday.strftime("%B %-d") }}</h1>
+  <p class="sub"><a href="/week?of={{ w.prev }}&{{ q }}">← Earlier week</a> · <a href="/week?of={{ w.next }}&{{ q }}">Later week →</a> · <a href="/tokens?start={{ w.monday }}&end={{ w.sunday }}&{{ q }}">AI usage</a> · <a href="/export/time.csv?start={{ w.monday }}&end={{ w.sunday }}&{{ q }}">Download CSV</a></p>
+</div>
+{% endblock %}
+{% block body %}
+<section class="card">
+  <div class="stats">
+    <div><span class="why">Hours</span><strong>{{ hm(w.minutes) }}</strong>{% if w.ledger_minutes != w.minutes %}<span class="why" title="Days in a time tracker count as they are there. Projects and tickets below show Ledger's record.">Ledger's record {{ hm(w.ledger_minutes) }}</span>{% endif %}</div>
+    <div><span class="why">Tickets finished</span><strong>{{ w.finished }}</strong>{% if w.others_moved %}<span class="why">{{ w.others_moved }} other{{ "s" if w.others_moved != 1 }} moved</span>{% endif %}</div>
+    <div><span class="why">AI at API prices</span>{% if w.usage.replies %}<strong>{{ usd(w.usage.api_usd) }}</strong><span class="why">what it would cost on the API</span>{% else %}<strong>–</strong><span class="why">no token counts this week</span>{% endif %}</div>
+    <div><span class="why">Share of your subscription</span>{% if not w.subscription %}<strong>–</strong><span class="why"><a href="/tokens?{{ q }}">Say what you pay</a> to see it</span>{% elif not w.usage.replies %}<strong>–</strong>{% else %}<strong>{{ usd(w.usage.share_usd) }}</strong><span class="why">{{ "so far this month, it shifts until the month ends" if w.share_moves else "what it cost you" }}</span>{% endif %}</div>
+  </div>
+  {% if w.unpriced %}<p class="why">No price for {{ w.unpriced|join(", ") }}, so not in the dollar figures (<a href="/tokens?{{ q }}">add a price</a>).</p>{% endif %}
+  <div class="days">{% for d in w.days %}
+    <div><a href="/time/{{ d.day }}?{{ q }}">{{ d.day.strftime("%a %-d") }}</a><b>{{ hm(d.minutes) if d.minutes else "–" }}</b>{% if d.ledger_minutes != d.minutes %}<span class="why">Ledger's record {{ hm(d.ledger_minutes) }}</span>{% endif %}{% if d.proposals %}<span class="why">{{ d.proposals }} to review</span>{% endif %}</div>
+  {% endfor %}</div>
+</section>
+{% for c in w.cards %}<section class="card">
+  <div class="top"><h2>{{ c.client }}</h2>{{ nums(c) }}</div>
+  {% if c.ledger_minutes != c.minutes %}<div class="why">Ledger's record {{ hm(c.ledger_minutes) }}, which the projects and tickets add up to. Days in a time tracker count as they are there.</div>{% endif %}
+  {% for t in c.trackers %}<div class="why">{% if c.subs %}{{ t.client }}: {% endif %}{% if t["in"] %}In {{ t.name }}: {{ daylinks(t["in"], t.client) }}. {% endif %}{% if t.missing %}{% if t["in"] %}Not in yet{% else %}Not in {{ t.name }} yet{% endif %}: {{ daylinks(t.missing, t.client) }}. {% endif %}{% if t.changed %}<span class="st blocked">changed since entered</span> {{ daylinks(t.changed, t.client) }} in {{ t.name }}.{% endif %}</div>{% endfor %}
+  {% if c.subs %}<div class="why">{{ c.subs|join(" and ") }} {{ "is" if c.subs|length == 1 else "are" }} inside {{ c.client }} and count{{ "s" if c.subs|length == 1 }} in its total.</div>{% endif %}
+  {% for p in c.projects %}<div class="wproj">
+    <div class="top"><h3><a href="/projects/{{ p.project|urlencode }}">{{ p.project }}</a>{% if p.client != c.client %} <span class="why">{{ p.client }}</span>{% endif %}</h3>{{ nums(p) }}</div>
+    {% for t in p.tickets %}{{ ticket(t) }}{% endfor %}
+    {% if p.folded %}<details><summary class="why">{{ p.folded|length }} more ticket{{ "s" if p.folded|length != 1 }}{% if p.folded_minutes %}, {{ hm(p.folded_minutes) }}{% endif %}</summary>{% for t in p.folded %}{{ ticket(t) }}{% endfor %}</details>{% endif %}
+    {% if p.no_ticket_minutes %}<details><summary class="why">No ticket, {{ hm(p.no_ticket_minutes) }}</summary><div class="t"><span class="tid"></span><div>{{ p.no_ticket }}</div><b>{{ hm(p.no_ticket_minutes) }}</b></div></details>{% endif %}
+  </div>{% endfor %}
+</section>{% else %}<section class="card"><p class="why">Nothing this week.</p></section>{% endfor %}
+{% if w.unmatched %}<section class="card">
+  <h2>Folders that match no project</h2>
+  {% for x in w.unmatched %}<div class="top"><span>{{ x.folder }}</span>{{ nums(x) }}</div>{% endfor %}
+  <p class="why">Their time isn't in the hours above. Assign them on the <a href="/time?{{ q }}">Time page</a> and their time and AI usage move to the project.</p>
+</section>{% endif %}
+{% endblock %}

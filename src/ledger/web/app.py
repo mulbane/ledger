@@ -1127,32 +1127,29 @@ def _recent_ticket(db, project_ids: list[int]) -> str | None:
     )
 
 
-@app.get("/time-week", response_class=HTMLResponse)
-def time_week_page(request: Request, of: str | None = None):
-    """A client's week: each day's total and whether it's been entered yet."""
+@app.get("/week", response_class=HTMLResponse)
+def week_page(request: Request, of: str | None = None):
+    """Everything done in a week, by client and project: hours, AI usage and each ticket."""
+    from .. import weekview
+
     d = _day(of)
     with session() as db:
         chosen, names = _pick_client(request, db, allow_all=True)
-        w = timetrack.week(db, chosen, d)
-        by_project: dict[str, float] = {}
-        for (proj, _tid), m in w["totals"]:
-            by_project[proj] = by_project.get(proj, 0) + m
         return _page(
             request,
-            "time_week.html",
-            page="time",
-            w=w,
-            by_project=sorted(by_project.items(), key=lambda x: -x[1]),
-            any_ticket=any(tid for (_p, tid), _m in w["totals"]),
+            "week.html",
+            page="week",
+            w=weekview.build(db, chosen, d),
             client=chosen,
             client_names=names,
-            prev=w["monday"] - timedelta(days=7),
-            next=w["monday"] + timedelta(days=7),
-            # Back to a day: the one asked about (today, by default), which is in this week.
-            day=d,
-            titles=work.titles(db, [p.id for p in service.projects(db)]),
-            name_to_id={p.name: p.id for p in service.projects(db)},
         )
+
+
+@app.get("/time-week")
+def time_week_page(request: Request):
+    """Where the week was before 0.4.0: bookmarks keep their week and client."""
+    query = request.url.query
+    return RedirectResponse("/week" + (f"?{query}" if query else ""), 307)
 
 
 def _token_range(rng: str, start: str, end: str) -> tuple[date, date, str]:

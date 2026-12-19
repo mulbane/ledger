@@ -2,7 +2,8 @@
 
 Ledger counts the tokens your sessions use and puts them with the same client, project and ticket
 as their time. **AI usage** in the sidebar (`/tokens`) shows any range of days, per project and per
-model, two ways. A day or a week on the Time page links to its own usage.
+model, two ways. The Week page shows it beside each client's and project's hours, and a day
+or a week links to its own usage.
 
 - **At API prices:** what it would cost on the API, from a table of per-million prices.
 - **Your cost:** what you pay for your subscription each month, split across everything you did

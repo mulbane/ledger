@@ -25,6 +25,17 @@ PROJECTS = [
     ("labs-app", "Initech Labs", ["labs-app"], 1, "Ship the signup flow to the beta group"),
 ]
 
+#: What each ticket's latest handoff says changed, for the Week page and standups.
+UPDATES = {
+    "ACME-38": "Removed it after 30 days with no reads.",
+    "ACME-42": "The new client is in review, behind a flag kept for one release.",
+    "ACME-43": "Failed deliveries now retry five times. Tests are next.",
+    "ACME-51": "Waiting on whether rounding follows the customer's currency.",
+    "MOB-7": "Orders open offline. How long to keep them is still open.",
+    "GLX-101": "The export runs end to end every night.",
+    "GLX-104": "Customers now match on email and postcode.",
+}
+
 TICKETS = {
     # project: [(ticket, title, [(days ago, hour, state), ...])]
     "billing-api": [
@@ -105,6 +116,7 @@ def _seed(db: Session) -> str:
                     state=state,
                     source=SOURCE,
                     title=title if i == 0 else "",
+                    update=UPDATES.get(tid, "") if i == len(steps) - 1 else "",
                     at=at(days_back, hour),
                 )
                 n_handoffs += 1

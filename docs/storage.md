@@ -31,7 +31,7 @@ Your data out, any time, in plain formats:
 
 - **Time as CSV:** what's billed, one row per stretch (date, start, end, minutes, hours, client,
   project, ticket, title, note, whether it was entered by hand, and whether the day is marked
-  entered). From the week page (**Download CSV**), from Settings → Export for any range, or
+  entered). From the Week page (**Download CSV**), from Settings → Export for any range, or
   `docker exec ledger ledger export time --since 2026-01-01 --until 2026-01-31 > time.csv`.
 - **Everything as JSON:** every project, ticket, handoff, decision, question, standup, time entry
   and activity event, times in UTC. From Settings → Export, or

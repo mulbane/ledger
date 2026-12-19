@@ -80,6 +80,8 @@ def time_rows(
     if project:
         only = service.find(db, project)
         clients = [only.client or timetrack.NO_CLIENT]
+    elif client == timetrack.ALL:  # the same clients as the pages: archived ones left out
+        clients = sorted({p.client or timetrack.NO_CLIENT for p in service.projects(db)})
     elif client:
         named = [c for c in clients if c.lower() == client.lower()]
         clients = named + (service.sub_clients(db, named[0]) if named else [])

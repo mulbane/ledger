@@ -149,6 +149,7 @@
 {%- if name == "home" -%}<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
 {%- elif name == "projects" -%}<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 {%- elif name == "standups" -%}<svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
+{%- elif name == "week" -%}<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
 {%- elif name == "time" -%}<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
 {%- elif name == "usage" -%}<svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V4M19 20V9"/></svg>
 {%- elif name == "settings" -%}<svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
@@ -163,6 +164,7 @@
   <a class="nav {{ 'on' if page == 'projects' }}" href="/projects{{ cq }}">{{ icon("projects") }}Projects</a>
   <a class="nav {{ 'on' if page == 'standups' }}" href="/standups{{ cq }}">{{ icon("standups") }}Standups</a>
   {% if client is defined and has_people(client) %}<a class="nav {{ 'on' if page == 'people' }}" href="/people{{ cq }}">{{ icon("people") }}People</a>{% endif %}
+  <a class="nav {{ 'on' if page == 'week' }}" href="/week{{ cq }}">{{ icon("week") }}Week</a>
   <a class="nav {{ 'on' if page == 'time' }}" href="/time{{ cq }}">{{ icon("time") }}Time</a>
   <a class="nav {{ 'on' if page == 'usage' }}" href="/tokens{{ cq }}">{{ icon("usage") }}AI usage</a>
   <a class="nav {{ 'on' if page == 'settings' }}" href="/settings{{ cq }}">{{ icon("settings") }}Settings</a>

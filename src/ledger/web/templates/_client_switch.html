@@ -1,3 +1,3 @@
 {# The page's client: settings for it (the client itself is picked in the sidebar). No other
    client's name appears here. #}
-{% if setup %}<div class="clients"><button type="button" class="gear" data-dialog="dlg-client" title="{{ client }}'s settings">⚙ {{ client }} settings</button>{% if page == "time" %}<button type="button" class="gear" data-dialog="dlg-tracker" title="Where {{ client }}'s time goes">⚙ {{ setup.tracker.name or "time tracker" }}</button>{% endif %}</div>{% endif %}
+{% if setup %}<div class="clients"><button type="button" class="gear" data-dialog="dlg-client" title="{{ client }}'s settings">⚙ {{ client }} settings</button>{% if page in ("week", "time") %}<button type="button" class="gear" data-dialog="dlg-tracker" title="Where {{ client }}'s time goes">⚙ {{ setup.tracker.name or "time tracker" }}</button>{% endif %}</div>{% endif %}

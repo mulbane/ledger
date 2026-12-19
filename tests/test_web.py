@@ -46,7 +46,7 @@ def test_an_empty_board_says_how_to_start(board):
         "/projects",
         "/standups",
         "/time",
-        "/time-week",
+        "/week",
         "/settings",
         "/connect",
         "/healthz",
@@ -281,10 +281,10 @@ def test_demo_walkthrough_fixes(board):
     assert day.count("<span>Total</span><span>1h 30m</span>") == 3, "to enter, list and totals"
     assert "Team sync" in day and "No ticket" not in day
     assert 'class="small"' in day and 'class="quiet">Correct' not in day
-    week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
-    assert "Total this week</span><span>1h 30m" in week and "Team sync" in week
-    assert week.count("Total this week</span><span>1h 30m") == 2, "under the days and the tickets"
-    assert f'href="/time/{d.isoformat()}?client=Acme%20Robotics">← Day view' in week
+    week = board.get(f"/week?of={d.isoformat()}&client=Acme Robotics").text
+    assert '<span class="why">Hours</span><strong>1h 30m</strong>' in week
+    assert "No ticket, 0h 30m" in week and "Team sync" in week
+    assert f'href="/time/{d.isoformat()}?client=Acme%20Robotics">' in week
     page = board.get("/projects/billing-api").text
     assert "Answered questions" in page and "The customer&#39;s currency" in page
     projects = board.get("/projects?client=Acme Robotics").text
@@ -351,7 +351,7 @@ def test_export_time_as_csv_and_everything_as_json(board):
     assert data["tables"]["projects"][0]["name"] == "billing-api"
     assert "ldg_" not in json.dumps(data) and "argon2" not in json.dumps(data)
 
-    week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
+    week = board.get(f"/week?of={d.isoformat()}&client=Acme Robotics").text
     assert "/export/time.csv?start=" in week and "Download CSV" in week
     assert 'id="export"' in board.get("/settings").text
 
@@ -472,8 +472,9 @@ def test_all_clients_together_on_today_time_and_the_week(board):
     assert '>Acme Robotics</span><span class="meta">1h 00m' in page
     today = board.get(f"/?{q}").text
     assert "Total today" in today and ">Globex</span>" in today and "<h2>Standup</h2>" not in today
-    week = board.get(f"/time-week?of={d.isoformat()}&{q}").text
-    assert "Total this week</span><span>1h 30m" in week and "not in Toggl" not in week
+    week = board.get(f"/week?of={d.isoformat()}&{q}").text
+    assert '<span class="why">Hours</span><strong>1h 30m</strong>' in week
+    assert week.count("Not in Toggl yet") == 2, "each client's card says what's in its own tracker"
     projects = board.get(f"/projects?{q}").text
     assert 'client=All%20clients">All clients</a>' not in projects, (
         "All is for Today, Time and the week"
@@ -582,7 +583,7 @@ def test_settings_open_where_they_are_used(board):
     for path in (
         "/?client=Acme+Robotics",
         "/time?client=Acme+Robotics",
-        "/time-week?client=Acme+Robotics",
+        "/week?client=Acme+Robotics",
         "/projects?client=Acme+Robotics",
     ):
         page = board.get(path).text
@@ -925,7 +926,7 @@ def test_the_users_clicks_work_past_the_sessions_limit_and_today_says_what_happe
     assert 'role="status">Marked as posted.<' in page and "Ship it" not in page
     page = board.post(f"/decisions/{n}/posted", data=form).text
     assert "already marked posted" in page, "a refusal is shown, never silent"
-    for path in ("/standups", "/people", "/projects", "/projects/api", "/time", "/time-week"):
+    for path in ("/standups", "/people", "/projects", "/projects/api", "/time", "/week"):
         assert 'role="status">Hello<' in board.get(f"{path}?client=Acme+Robotics&note=Hello").text
 
 

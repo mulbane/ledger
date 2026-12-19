@@ -3,11 +3,11 @@
 Projects belong to clients: whoever the work is for, or your own company. With one client you
 won't notice them; with several, every page is about one client: its name is at the top of the
 sidebar, and the others appear only when you open that picker, so a page (or a screenshot of it)
-never shows who else you work for. Today, Time and the week can also show **All clients**
+never shows who else you work for. Today, Week, Time and AI usage can also show **All clients**
 together, with a subtotal per client. Each client has its own address, `/c/NAME`, to bookmark.
 
 Each client's settings open from **⚙ NAME settings** at the top of any page, and its time
-tracker from **⚙** next to that on the Time page and the week. Everything there can also be done
+tracker from **⚙** next to that on the Week and Time pages. Everything there can also be done
 with `ledger client …` (see [the `ledger` command](cli.md)).
 
 ## Its time tracker
@@ -35,7 +35,7 @@ ledger client tracker "Acme Robotics" --name Harvest --where "Acme workspace" \
 
 A ticket in a branch name (`feature/acme-42-retries` → ACME-42) counts as that ticket's time. For a
 client that doesn't work in tickets (your own company, say), switch it off: its time is by
-project whatever the branches are called, its week shows time by project, Today lists each
+project whatever the branches are called, its week shows hours by project, Today lists each
 project's next step, and it has no standup unless you give it standup days.
 `ledger client tickets NAME --off`.
 

@@ -80,7 +80,7 @@ def test_time_from_session_activity_through_to_toggl(s, board, token):
         assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is True
         w = timetrack.week(db, "Acme Robotics", d)
         assert any(x["entered"] for x in w["days"]) and w["minutes"] == 120
-    week = board.get(f"/time-week?of={d.isoformat()}&client=Acme Robotics").text
+    week = board.get(f"/week?of={d.isoformat()}&client=Acme Robotics").text
     assert "changed since entered" in week
     r = board.post(
         "/time/assign",

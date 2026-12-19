@@ -48,7 +48,7 @@ def test_a_sub_client_counts_in_its_parent(s, board):
         assert {p.name for p in timetrack.mine(db, "Globex")} == {"site", "labs-app"}
         with pytest.raises(service.WriteRefused):
             service.set_parent(db, "Globex", "Globex Labs", source="test")
-    week = board.get("/time-week?client=Globex&of=2026-12-09").text
+    week = board.get("/week?client=Globex&of=2026-12-09").text
     assert "Globex Labs" in week
     # Undo.
     assert CliRunner().invoke(app, ["client", "parent", "Globex Labs"]).exit_code == 0

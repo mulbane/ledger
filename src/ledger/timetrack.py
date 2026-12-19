@@ -1036,20 +1036,27 @@ def last_activity(db: Session, project_id: int):
     return max(known) if known else None
 
 
-def week(db: Session, client: str | None, any_day: date) -> dict:
-    """Monday to Sunday: each day's total, whether it's been entered, and totals per ticket."""
-    monday = any_day - timedelta(days=any_day.weekday())
+def _week_clients(db: Session, client: str | None) -> list[str | None]:
+    """The clients a week is made of, each with its own tracker: itself and its sub-clients, or
+    every client for ALL."""
+    if client == ALL:
+        return sorted({p.client or NO_CLIENT for p in projects(db)}) or [None]
+    return [client, *(sub_clients(db, client) if client else [])]
+
+
+def _week_own(db: Session, client: str | None, monday: date) -> dict:
+    """One client's own week, without its sub-clients."""
     days, totals = [], {}
-    by_client: dict[str, float] = {}
     untracked: dict[str, list[str]] = {}
+    unassigned: dict[str, int] = {}
     for i in range(7):
-        v = day(db, client, monday + timedelta(days=i))
+        v = day_own(db, client, monday + timedelta(days=i))
         days.append(
             {
                 "day": v["day"],
                 # An entered day counts what's in the tracker; Ledger's own is beside it.
                 "minutes": v["entered"]["minutes"]
-                if v.get("entered") and not v["entered"]["changed"]
+                if v["entered"] and not v["entered"]["changed"]
                 else v["minutes"],
                 "ledger_minutes": v["minutes"],
                 "entered": v["entered"],
@@ -1058,18 +1065,56 @@ def week(db: Session, client: str | None, any_day: date) -> dict:
         )
         for k, mins in v["totals"]:
             totals[k] = totals.get(k, 0) + mins
-        for c, mins in v["by_client"]:
-            by_client[c] = by_client.get(c, 0) + mins
+        for folder, n in v["unassigned"].items():
+            unassigned[folder] = unassigned.get(folder, 0) + n
         for p, notes in v["untracked"].items():
             for n in notes.split(", "):
                 if n not in untracked.setdefault(p, []):
                     untracked[p].append(n)
     return {
-        "monday": monday,
-        "tracker": _tracker(db, client) if client != ALL and not sub_clients(db, client) else None,
+        "client": client or NO_CLIENT,
+        "tracker": _tracker(db, client),
         "days": days,
         "minutes": sum(d["minutes"] for d in days),
+        "ledger_minutes": sum(d["ledger_minutes"] for d in days),
+        "totals": totals,
+        "untracked": untracked,
+        "unassigned": unassigned,
+    }
+
+
+def week(db: Session, client: str | None, any_day: date) -> dict:
+    """Monday to Sunday: each day's total, whether it's been entered, and totals per ticket.
+    Several clients together (ALL, or a client with sub-clients) are exactly the sum of each
+    client's own week, in `clients`: a day entered into a client's tracker counts as it's there."""
+    monday = any_day - timedelta(days=any_day.weekday())
+    own = [_week_own(db, c, monday) for c in _week_clients(db, client)]
+    one = own[0] if len(own) == 1 and client != ALL else None
+    days = [
+        {
+            "day": parts[0]["day"],
+            "minutes": sum(d["minutes"] for d in parts),
+            "ledger_minutes": sum(d["ledger_minutes"] for d in parts),
+            "entered": parts[0]["entered"] if one else None,
+            "proposals": sum(d["proposals"] for d in parts),
+        }
+        for parts in zip(*(w["days"] for w in own), strict=True)
+    ]
+    totals: dict[tuple, float] = {}
+    for w in own:
+        for k, mins in w["totals"].items():
+            totals[k] = totals.get(k, 0) + mins
+    return {
+        "monday": monday,
+        "tracker": one["tracker"] if one else None,
+        "days": days,
+        "minutes": sum(d["minutes"] for d in days),
+        "ledger_minutes": sum(d["ledger_minutes"] for d in days),
         "totals": sorted(totals.items(), key=lambda kv: -kv[1]),
-        "untracked": {p: ", ".join(n) for p, n in untracked.items()},
-        "by_client": sorted(by_client.items(), key=lambda kv: -kv[1]),
+        "untracked": {p: ", ".join(n) for w in own for p, n in w["untracked"].items()},
+        "unassigned": own[0]["unassigned"],  # the same for every client: folders of no project
+        "by_client": sorted(
+            ((w["client"], w["minutes"]) for w in own if w["minutes"]), key=lambda kv: -kv[1]
+        ),
+        "clients": own,
     }
