@@ -4,6 +4,12 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.3.9
+
+- **AI usage in the sidebar.** The token page has its own place in the sidebar, below Time, and is
+  now called AI usage. A day links to that day's usage, as a week already did. The address
+  (`/tokens`), the CSV and the `token_use` tool keep their names.
+
 ## 0.3.8
 
 - **Tokens and what they cost.** The importer that reads session transcripts for time now also

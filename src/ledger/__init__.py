@@ -1,3 +1,3 @@
 """Ledger: a work ledger for your AI coding sessions."""
 
-__version__ = "0.3.8"
+__version__ = "0.3.9"

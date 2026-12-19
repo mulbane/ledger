@@ -5,6 +5,6 @@
   <summary title="Switch client"><span class="picked">{{ "All clients" if client == ALL else client }}</span> ▾</summary>
   <div class="menu" role="menu">
     {% for c in client_names %}{% set par = (client_parents or {}).get(c) %}<a role="menuitem" class="pick {{ 'on' if c == client }}{{ ' sub' if par }}" href="{{ request.url.path }}?{{ keep }}client={{ c|urlencode }}">{% if par %}↳ {% endif %}{{ c }}</a>{% endfor %}
-    {% if page in ("home", "time") %}<a role="menuitem" class="pick all {{ 'on' if client == ALL }}" href="{{ request.url.path }}?{{ keep }}client={{ ALL|urlencode }}">All clients</a>{% endif %}
+    {% if page in ("home", "time", "usage") %}<a role="menuitem" class="pick all {{ 'on' if client == ALL }}" href="{{ request.url.path }}?{{ keep }}client={{ ALL|urlencode }}">All clients</a>{% endif %}
   </div>
 </details>{% elif client and client != ALL %}<div class="picker one"><span class="picked">{{ client }}</span></div>{% endif %}

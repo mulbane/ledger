@@ -1,8 +1,8 @@
-# Tokens and what they cost
+# AI usage: tokens and what they cost
 
 Ledger counts the tokens your sessions use and puts them with the same client, project and ticket
-as their time. **Tokens** (from the week view on Time, or `/tokens`) shows any range of days, per
-project and per model, two ways:
+as their time. **AI usage** in the sidebar (`/tokens`) shows any range of days, per project and per
+model, two ways. A day or a week on the Time page links to its own usage.
 
 - **At API prices:** what it would cost on the API, from a table of per-million prices.
 - **Your cost:** what you pay for your subscription each month, split across everything you did
@@ -43,7 +43,7 @@ changed `cleanupPeriodDays`. With more than one Claude Code config, run it once 
 
 ## Prices
 
-**⚙ prices** on the Tokens page. Ledger starts with the published Claude API prices (as of
+**⚙ prices** on the AI usage page. Ledger starts with the published Claude API prices (as of
 Dec 17, 2026), in USD per million tokens, one model per line:
 
 ```
@@ -63,7 +63,7 @@ the published prices.
 
 ## Your subscription
 
-**⚙ subscription** on the Tokens page. What you pay per month, in USD, from a month on:
+**⚙ subscription** on the AI usage page. What you pay per month, in USD, from a month on:
 
 ```
 2026-11: 200

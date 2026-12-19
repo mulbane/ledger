@@ -69,9 +69,9 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
 - **Time per ticket** from session activity, rounded fairly, for whatever time tracker each client
   uses. Enter it by hand from the ready-made rows, or let a session do it. What was billed and what
   Ledger saw are both kept. See [time tracking](docs/time-tracking.md).
-- **Tokens and what they cost**, per client, project and model, for any range of days: at API
-  prices, and as each one's share of what you pay for your subscription. See
-  [tokens](docs/tokens.md).
+- **AI usage**: tokens and what they cost, per client, project and model, for any range of days, at
+  API prices and as each one's share of what you pay for your subscription. See
+  [AI usage](docs/tokens.md).
 - **Time spent on a project** over its whole life, with work from before you used Ledger estimated
   from commit history (always marked as an estimate).
 - **Several clients**, one at a time or all together, a client inside another (a product inside your
@@ -102,14 +102,14 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.3.8`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.3.9`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More
 
 - [Connecting](docs/connecting.md): the MCP address for each way of running Ledger, and setup by hand
 - [Starting with your history](docs/backfill.md): past sessions' time and where tickets stood
-- [Tokens](docs/tokens.md): where the counts come from, prices, your subscription
+- [AI usage](docs/tokens.md): where the counts come from, prices, your subscription
 - [Troubleshooting](docs/troubleshooting.md): the setup code, Connect, the time hook, permissions
 - [Clients](docs/clients.md): time trackers, a client inside another, clients without tickets, archiving
 - [Scheduled sessions](docs/scheduled-sessions.md): a standup written each morning by the assistant you're signed in to
@@ -158,10 +158,10 @@ the questions waiting for them. Sessions suggest people as they meet them; you c
 
 ![People](docs/screenshots/people.jpg)
 
-**Tokens:** what each project used last month, at API prices and as its share of the
+**AI usage:** what each project used last month, at API prices and as its share of the
 subscription.
 
-![Tokens](docs/screenshots/tokens.jpg)
+![AI usage](docs/screenshots/tokens.jpg)
 
 **Settings → Connect:** one command sets up Claude Code or Codex.
 

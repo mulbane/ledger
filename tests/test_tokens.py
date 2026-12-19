@@ -405,4 +405,33 @@ def test_sessions_can_ask_what_a_client_used(board, token):
 def test_an_empty_range_says_where_tokens_come_from(board):
     page = board.get("/tokens").text
     assert "No token counts in these days" in page
-    assert board.get("/time-week").text.count('href="/tokens?') == 1
+
+
+def test_ai_usage_is_in_the_sidebar_of_every_page(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "site", client="Initech", dirs=["site"])
+    q = "?client=Acme+Robotics"
+    nav = 'href="/tokens?client=Acme%20Robotics">'
+    pages = ("/", "/projects", "/projects/billing-api", "/standups", "/people", "/time")
+    for path in (*pages, "/time-week", "/tokens", "/settings"):
+        page = board.get(path + q).text
+        # Twice: the sidebar, and the menu on a phone.
+        links = [x for x in page.split("<a ") if "AI usage</a>" in x and 'class="nav' in x]
+        assert len(links) == 2, path
+        assert all(("nav on" in x) == (path == "/tokens") for x in links), path
+        if path != "/settings":
+            assert all(nav in x for x in links), f"{path}: keeps the client"
+    page = board.get("/tokens" + q).text
+    assert "<h1>AI usage</h1>" in page
+    assert "client=All%20clients" in page, "every client at once is still offered"
+
+
+def test_a_day_and_a_week_link_to_their_own_usage(board):
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+    q = "client=Acme%20Robotics"
+    day = board.get(f"/time/2026-03-04?{q}").text
+    assert f'href="/tokens?start=2026-03-04&end=2026-03-04&{q}">AI usage</a>' in day
+    week = board.get(f"/time-week?of=2026-03-04&{q}").text
+    assert f'href="/tokens?start=2026-03-02&end=2026-03-08&{q}">AI usage</a>' in week

@@ -1156,7 +1156,7 @@ def time_week_page(request: Request, of: str | None = None):
 
 
 def _token_range(rng: str, start: str, end: str) -> tuple[date, date, str]:
-    """The days a Tokens page covers: a named range, or start and end."""
+    """The days the AI usage page covers: a named range, or start and end."""
     today = _day(None)
     if start or end:
         a = date.fromisoformat(start) if start else today.replace(day=1)
@@ -1196,7 +1196,7 @@ def tokens_page(request: Request, range: str = "month", start: str = "", end: st
         return _page(
             request,
             "tokens.html",
-            page="time",
+            page="usage",
             t=t,
             rng=rng,
             client=chosen,

@@ -7,7 +7,7 @@
 {% set q = "client=" ~ (client|urlencode) %}
 {% block header %}
 <div class="head">{% include "_client_switch.html" %}
-  <h1>Tokens</h1>
+  <h1>AI usage</h1>
   <p class="sub">{% for key, label in [("week", "This week"), ("month", "This month"), ("last-month", "Last month"), ("30", "Last 30 days"), ("year", "This year")] %}{% if rng == key %}<strong>{{ label }}</strong>{% else %}<a href="/tokens?range={{ key }}&{{ q }}">{{ label }}</a>{% endif %} · {% endfor %}{{ t.start.strftime("%b %-d") }} to {{ t.end.strftime("%b %-d, %Y") }} · <a href="/export/tokens.csv?start={{ t.start }}&end={{ t.end }}&{{ q }}">Download CSV</a></p>
   <form class="sub range" method="get" action="/tokens"><input type="hidden" name="client" value="{{ client or '' }}">
     <label>From <input type="date" name="start" value="{{ t.start }}"></label> <label>to <input type="date" name="end" value="{{ t.end }}"></label> <button class="small" type="submit">Show</button></form>
