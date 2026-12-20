@@ -15,12 +15,14 @@ from . import __version__, service, timetrack, work
 from .config import settings
 from .models import (
     ActivityEvent,
+    Change,
     Decision,
     EnteredDay,
     Estimate,
     Handoff,
     Project,
     Question,
+    SessionUpdate,
     StandupNote,
     Ticket,
     TimeEntry,
@@ -50,7 +52,9 @@ TABLES = [
     Handoff,
     Decision,
     Question,
+    Change,
     StandupNote,
+    SessionUpdate,
     TimeEntry,
     Estimate,
     EnteredDay,
@@ -177,7 +181,7 @@ def everything(db: Session, client: str | None = None) -> dict:
                 q = q.where(Project.id.in_(ids or [0]))
             elif "project_id" in cols:
                 q = q.where(model.project_id.in_(ids or [0]))
-            elif model in (StandupNote, EnteredDay):
+            elif model in (StandupNote, SessionUpdate, EnteredDay):
                 q = q.where(func.lower(model.client) == client.strip().lower())
         rows = db.scalars(q).all()
         data[model.__tablename__] = [{c: _value(getattr(r, c)) for c in cols} for r in rows]

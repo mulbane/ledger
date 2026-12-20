@@ -43,7 +43,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `title_max` | `80` | Characters in a ticket title |
 | `standup_part_max` | `2000` | Characters in each part of a standup |
 | `references_only` | `true` | Handoffs carry a ticket, a state and a next step, nothing else |
-| `free_text_allowed` | `standup_notes, decisions, questions, updates` | Free text allowed while `references_only` is on. `updates` is the one-sentence update on each handoff that standups are written from; add `handoff_notes` to allow done/remaining on handoffs |
+| `free_text_allowed` | `standup_notes, decisions, questions, updates` | Free text allowed while `references_only` is on. `updates` is the one-sentence update on each handoff that standups are written from, and the changes sessions record; `standup_notes` covers end-of-session updates too; add `handoff_notes` to allow done/remaining on handoffs |
 | `sensitive_patterns` | *(none)* | Extra `label = regex` patterns refused in any stored text |
 | `backfill_days` | `60` | How far back handoffs and imported activity may go |
 | `round_carry` | `false` | Carry each day's rounding leftover to the next day of the week, so a week stays within one step. Per client on its tracker settings |

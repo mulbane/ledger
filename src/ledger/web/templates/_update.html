@@ -1,0 +1,6 @@
+{# One session's update, as it's pasted, with Copy. `u`: {client, text, at}. #}
+<div class="notes">
+  <pre class="text">{{ u.text }}</pre>
+  <div class="actions" style="margin-top:12px"><button type="button" onclick="navigator.clipboard.writeText(this.closest('.notes').querySelector('.text').innerText).then(()=>{this.textContent='Copied'})">Copy</button>
+  <span class="why">Saved {{ u.at|when }}{% if u.client != client %} · {{ u.client }}{% endif %}</span></div>
+</div>

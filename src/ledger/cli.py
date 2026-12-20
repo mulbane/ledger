@@ -320,6 +320,26 @@ def client_standup(
     typer.echo(f"{done}: {said}.")
 
 
+@client_app.command("remind")
+def client_remind(
+    name: str,
+    at: str = typer.Argument("", help="HH:MM, e.g. 21:00"),
+    off: bool = typer.Option(False, "--off", help="No reminder"),
+):
+    """After this time, tell the client's sessions they can offer an end-of-session update."""
+    from . import service, sessions
+    from .db import session
+
+    if bool(at.strip()) == off:
+        _fail("Pass a time (21:00), or --off.")
+    try:
+        with session() as db:
+            done, when = sessions.set_reminder(db, name, "" if off else at, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    typer.echo(f"{done}: " + (f"sessions are reminded after {when}." if when else "no reminder."))
+
+
 @client_app.command("tickets")
 def client_tickets(name: str, off: bool = typer.Option(False, "--off", help="Switch it off")):
     """Whether a ticket in a branch name (feature/abc-42-…) counts for this client. --off for a

@@ -49,6 +49,10 @@ up with the tracker's titles and what changed in the code host, and saves it wit
 once you approve. Or have one do it every morning on its own: see
 [scheduled sessions](scheduled-sessions.md).
 
+**Session updates count.** If a session saved an [end-of-session update](session-updates.md) since
+the last standup, `standup` includes it, with what changed on production, so the notes build on
+what you already approved.
+
 ## Days and cadence per client
 
 Every client has a standup each weekday (`standup_weekdays`) unless you give it its own: a weekly

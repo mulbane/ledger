@@ -19,7 +19,19 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from sqlalchemy import select
 
-from .. import __version__, config, connect, service, spent, sso, timetrack, tokens, tracker, work
+from .. import (
+    __version__,
+    config,
+    connect,
+    service,
+    sessions,
+    spent,
+    sso,
+    timetrack,
+    tokens,
+    tracker,
+    work,
+)
 from ..config import settings
 from ..db import session
 from ..models import ActivityEvent, Handoff, TimeEntry
@@ -299,6 +311,7 @@ def _client_setup(client: str | None) -> dict | None:
             "standup_days": sorted(service.standup_weekdays(db, client)),
             "schedule": service.standup_schedule(db, client),
             "people": service.people(db, client),
+            "update_reminder": sessions.reminder_time(db, client),
             "weekdays": service.WEEKDAYS,
             "projects": [p.name for p in timetrack.mine(db, client) if (p.client or "") == client],
             "others": [c for c in _client_names(db) if c not in (client, timetrack.NO_CLIENT)],
@@ -519,6 +532,7 @@ def home(request: Request, day: str | None = None):
                     q for q in questions if not q["tracker_id"] or q["tracker_id"] not in focus_ids
                 ],
                 "waiting": _waiting(chosen),
+                "updates": _updates(db, chosen, today),
             }
         return _page(
             request,
@@ -536,6 +550,14 @@ def home(request: Request, day: str | None = None):
             prev_day=today - timedelta(days=1),
             next_day=None,
         )
+
+
+def _updates(db, client: str | None, d: date) -> list[dict]:
+    """The day's end-of-session updates, as they're pasted."""
+    return [
+        {"client": u.client, "text": sessions.for_people(db, u), "at": u.saved_at}
+        for u in sessions.updates(db, client, d)
+    ]
 
 
 def _past_day(request: Request, d: date, today: date, now: datetime, tz):
@@ -581,6 +603,7 @@ def _past_day(request: Request, d: date, today: date, now: datetime, tz):
             past={
                 "moved": moved,
                 "notes": notes,
+                "updates": _updates(db, chosen, d),
                 "timeline": timeline,
                 "minutes": v["minutes"],
                 "by_client": v["by_client"],
@@ -688,7 +711,7 @@ async def client_tracker(request: Request):
 
 @app.post("/clients/setup")
 async def client_setup(request: Request):
-    """A client's place (part of another, or on its own) and its standup days."""
+    """A client's place (part of another, or on its own), its standup days and its reminder."""
     auth.actor(request)
     f = await _form(request)
     name = (f.get("client") or "").strip()
@@ -711,6 +734,8 @@ async def client_setup(request: Request):
                 service.set_standup_days(
                     db, name, days, source="board", every=every, start=start, time=time
                 )
+            if "update_reminder" in f:
+                sessions.set_reminder(db, name, f.get("update_reminder") or "", source="board")
             if "people" in f:
                 service.set_people(
                     db,

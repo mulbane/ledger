@@ -75,6 +75,8 @@ class Handoff(Base):
     # With "merged into parent": the ticket whose branch this one was merged into.
     parent: Mapped[str | None] = mapped_column(String(20))
     next_line: Mapped[str | None] = mapped_column(String(200))
+    # The coding session that recorded it, when known (its tool's own id, as in activity).
+    session_id: Mapped[str | None] = mapped_column(String(100))
 
     project: Mapped[Project] = relationship(back_populates="handoffs")
 
@@ -104,6 +106,8 @@ class Decision(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     posted_by: Mapped[str | None] = mapped_column(String(50))
+    # The coding session that recorded it, when known (its tool's own id, as in activity).
+    session_id: Mapped[str | None] = mapped_column(String(100))
 
     project: Mapped[Project] = relationship()
 
@@ -123,6 +127,8 @@ class Question(Base):
     answered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     answer: Mapped[str | None] = mapped_column(Text)
     answered_by: Mapped[str | None] = mapped_column(String(50))
+    # The coding session that recorded it, when known (its tool's own id, as in activity).
+    session_id: Mapped[str | None] = mapped_column(String(100))
 
     project: Mapped[Project] = relationship()
 
@@ -141,6 +147,49 @@ class StandupNote(Base):
     blockers: Mapped[str] = mapped_column(Text, default="")
     wins: Mapped[str] = mapped_column(Text, default="")
     details: Mapped[str] = mapped_column(Text, default="")
+    saved_by: Mapped[str] = mapped_column(String(50))
+    saved_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Change(Base):
+    """Something a session changed on production, or prepared and left waiting for a go-ahead."""
+
+    __tablename__ = "changes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    tracker_id: Mapped[str | None] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(10))  # production | ready
+    text: Mapped[str] = mapped_column(Text)
+    affects: Mapped[str | None] = mapped_column(Text)  # whether it affects anyone's work
+    waits_on: Mapped[str | None] = mapped_column(String(80))  # ready: whose go-ahead, as a role
+    session_id: Mapped[str | None] = mapped_column(String(100))
+    source: Mapped[str] = mapped_column(String(50))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # When a "ready" change was applied: from then on it's a production change.
+    applied_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    project: Mapped[Project] = relationship()
+
+
+class SessionUpdate(Base):
+    """What one session did for one client, written by the session to paste into a chat. Saving
+    again that day replaces it."""
+
+    __tablename__ = "session_updates"
+    __table_args__ = (UniqueConstraint("session_id", "client", "day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(100))
+    client: Mapped[str] = mapped_column(String(100))
+    day: Mapped[date] = mapped_column(Date, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    done: Mapped[str] = mapped_column(Text, default="")
+    production: Mapped[str] = mapped_column(Text, default="")
+    ready: Mapped[str] = mapped_column(Text, default="")
+    waiting: Mapped[str] = mapped_column(Text, default="")
     saved_by: Mapped[str] = mapped_column(String(50))
     saved_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 

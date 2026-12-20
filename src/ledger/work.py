@@ -64,12 +64,15 @@ def record(
     title: str = "",
     update: str = "",
     parent: str = "",
+    session_id: str = "",
     **prose,
 ) -> Handoff:
     """A handoff: which ticket, where it stands, and the next step.
 
     `parent`: with state "merged into parent", the ticket whose branch this one's PR was merged
     into (a stack). When that ticket is recorded done, this one is too.
+
+    `session_id`: the session recording it (see `sessions.resolve`).
 
     `at`: when the state change really happened, to backfill earlier work from the tracker. Not
     in the future, at most `backfill_days` back, and marked as a backfill."""
@@ -84,6 +87,8 @@ def record(
             "characters."
         )
     tid = _tracker_id(tracker_id)
+    from .sessions import resolve
+
     st = _state(state)
     parent_tid = _tracker_id(parent, required=False) if parent else None
     if st == MERGED_INTO_PARENT and not parent_tid:
@@ -110,6 +115,7 @@ def record(
     when = backfill_time(at)
     check_cap(db, source)
     p = writable(db, name)
+    sid = resolve(db, session_id, [p.id])
     if title:
         set_title(db, p, tid, title)
     h = Handoff(
@@ -122,20 +128,23 @@ def record(
         update_line=update or None,
         next_line=next_step or None,
         parent=parent_tid,
+        session_id=sid,
     )
     if when:
         h.created_at = when
     db.add(h)
     if st == "done":
         db.flush()
-        _close_children(db, p, tid, source=source, at=h.created_at)
+        _close_children(db, p, tid, source=source, at=h.created_at, sid=sid)
     if next_step and not when:  # a backfill never overwrites today's next step
         p.next_step, p.next_step_set_at = next_step, datetime.now(UTC)
     log(db, source, "handoff", p.name, f"{tid} {st}")
     return h
 
 
-def _close_children(db: Session, p: Project, parent_tid: str, *, source: str, at) -> None:
+def _close_children(
+    db: Session, p: Project, parent_tid: str, *, source: str, at, sid: str | None = None
+) -> None:
     """The parent landed: every ticket of the client still "merged into parent" with it is done
     too (and theirs in turn)."""
     from .service import projects as _projects
@@ -153,11 +162,12 @@ def _close_children(db: Session, p: Project, parent_tid: str, *, source: str, at
                     state="done",
                     update_line=f"Landed with {parent_tid}.",
                     created_at=at,
+                    session_id=sid,
                 )
             )
             log(db, source, "handoff", child.name, f"{t['tracker_id']} done with {parent_tid}")
             db.flush()
-            _close_children(db, child, t["tracker_id"], source=source, at=at)
+            _close_children(db, child, t["tracker_id"], source=source, at=at, sid=sid)
 
 
 def backfill_time(at) -> datetime | None:
@@ -204,6 +214,8 @@ def open_items(db: Session, p: Project) -> list[dict]:
 
 
 def brief(db: Session, name: str) -> dict:
+    from .sessions import ready
+
     p = find(db, name)
     s = settings()
     return {
@@ -215,6 +227,7 @@ def brief(db: Session, name: str) -> dict:
         "rules": p.rules,
         "open_items": open_items(db, p),
         "unposted_decisions": unposted(db, [p.id]),
+        "ready_not_applied": ready(db, [p.id]),
         "open_questions": open_questions(db, [p.id]),
         "recent_answers": answered_questions(db, [p.id], limit=5),
         "how_to_hand_off": (
@@ -362,7 +375,10 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
             if found:
                 day, until, real = candidate, candidate + timedelta(days=1), found
                 break
+    from . import sessions
+
     lines = latest_lines(db, ids)
+    span = [datetime.combine(d, datetime.min.time(), tzinfo=tz) for d in (day, until)]
     now, blocked = [], []
     for p in mine:
         for i in open_items(db, p):
@@ -386,11 +402,19 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
         # Real moves only: not a ticket only put on the list ("todo"), nor one re-recorded in
         # the state it was already in.
         "moved": real,
+        # What sessions said they did over the span, and what they changed on production.
+        "session_updates": [
+            {"day": u.day.isoformat(), "text": sessions.paste(u)}
+            for u in sessions.updates(db, mine[0].client, day, until)
+        ],
+        "changed_on_production": sessions.on_production(db, ids, *span),
+        "ready_not_applied": sessions.ready(db, ids),
         "now": now,
         "blocked": blocked,
         "next_steps": {p.name: p.next_step for p in mine if p.next_step},
         "how_to_write_it": (
-            "Start Yesterday from previous_notes' Today. Look up each ticket's title and what "
+            "Start Yesterday from previous_notes' Today, and build on session_updates, which the "
+            "user approved. Look up each ticket's title and what "
             "changed in the tracker with your own tools, and write Yesterday / Today / Blockers, "
             "plus Wins (the positives to lead with, from wins_this_week) and Details (short facts "
             "to answer likely questions). Show it to the user; once they approve it, save it with "
@@ -478,8 +502,12 @@ def standups(db: Session) -> dict[str, list[StandupNote]]:
 # ---- decisions ----------------------------------------------------------------------------
 
 
-def record_decision(db: Session, name: str, *, tracker_id: str, text: str, source: str) -> Decision:
+def record_decision(
+    db: Session, name: str, *, tracker_id: str, text: str, source: str, session_id: str = ""
+) -> Decision:
     """A decision that has to reach the tracker: kept until marked posted."""
+    from .sessions import resolve
+
     free_text("decisions", "decisions")
     tid = _tracker_id(tracker_id)
     text = " ".join((text or "").split())
@@ -488,7 +516,8 @@ def record_decision(db: Session, name: str, *, tracker_id: str, text: str, sourc
     check_text("text", text, limit=settings().decision_max)
     check_cap(db, source)
     p = writable(db, name)
-    d = Decision(project=p, tracker_id=tid, text=text, source=source)
+    sid = resolve(db, session_id, [p.id])
+    d = Decision(project=p, tracker_id=tid, text=text, source=source, session_id=sid)
     db.add(d)
     log(db, source, "decision", p.name, tid)
     return d
@@ -619,9 +648,18 @@ def titles(db: Session, project_ids: list[int]) -> dict[tuple[int, str], str]:
 
 
 def record_question(
-    db: Session, name: str, *, text: str, source: str, tracker_id: str = "", ask: str = ""
+    db: Session,
+    name: str,
+    *,
+    text: str,
+    source: str,
+    tracker_id: str = "",
+    ask: str = "",
+    session_id: str = "",
 ) -> Question:
     """A question to take into conversations, until it's ticked off."""
+    from .sessions import resolve
+
     free_text("questions", "questions")
     text = " ".join((text or "").split())
     if not text:
@@ -633,7 +671,14 @@ def record_question(
     tid = _tracker_id(tracker_id, required=False)
     check_cap(db, source)
     p = writable(db, name)
-    q = Question(project=p, tracker_id=tid, text=text, ask=ask or None, source=source)
+    q = Question(
+        project=p,
+        tracker_id=tid,
+        text=text,
+        ask=ask or None,
+        source=source,
+        session_id=resolve(db, session_id, [p.id]),
+    )
     db.add(q)
     log(db, source, "question", p.name, tid or "")
     return q

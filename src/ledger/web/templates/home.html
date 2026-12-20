@@ -38,6 +38,10 @@
       <div class="section-title"><h2>Standup</h2><a class="why" href="/standups?client={{ client|urlencode }}">all days</a></div>
       {% if past.notes %}{% set n = past.notes %}{% include "_notes.html" %}{% else %}<p class="why">No standup saved for this day.</p>{% endif %}
     </section>{% endif %}
+    {% if past.updates %}<section class="card" id="updates">
+      <div class="section-title"><h2>Session updates</h2><span class="count">{{ past.updates|length }}</span></div>
+      {% for u in past.updates %}{% include "_update.html" %}{% endfor %}
+    </section>{% endif %}
   </div>
   <div>
     <section class="card tl">
@@ -106,6 +110,10 @@
         {% endif %}
         <p class="why"><a href="/standups?client={{ c.name|urlencode }}">past days</a></p>
       </details>
+    </section>{% endif %}
+    {% if c.updates %}<section class="card" id="updates">
+      <div class="section-title"><h2>Session updates</h2><span class="count">{{ c.updates|length }}</span></div>
+      {% for u in c.updates %}{% include "_update.html" %}{% endfor %}
     </section>{% endif %}
   </div>
 </div>

@@ -4,6 +4,24 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.1
+
+- **End-of-session updates.** When you wrap up, ask the session for an update: it gets Ledger's
+  record of what that session did (`session_update`), writes a short text to paste into a chat
+  (done, changed on production, ready but not applied, waiting), and saves it once you approve
+  (`save_session_update`). It's on Today and on past days, with a Copy button, and the next
+  standup builds on it. See [session updates](docs/session-updates.md).
+- **Changes, recorded as they happen.** Sessions note what they change on production, or prepare
+  and leave waiting for a go-ahead (`record_change`, then `settle_change` once applied). The brief
+  lists what's still waiting.
+- **Which session did what.** Handoffs, decisions and questions now keep the id of the session that
+  recorded them, when it's known.
+- **Optional reminder,** per client (⚙ Standups, or `ledger client remind`): past the time you set,
+  a session still working is told it can offer the update.
+- **Upgrading:** Ledger adds two tables and a column to three others when it starts. To have
+  sessions do this unasked, copy the new lines of the Connect snippet into your `CLAUDE.md` or
+  `AGENTS.md`.
+
 ## 0.4.0
 
 - **A Week page.** Everything done in a week, by client and then project: hours, AI usage at API

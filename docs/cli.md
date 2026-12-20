@@ -25,6 +25,7 @@ ledger client tracker <name> --entry session   # a session enters its time ("han
 ledger client parent <name> <parent>   # part of another client: counted in its views too (leave <parent> out to undo)
 ledger client standup <name> --days mon   # its own standup days ("none" for none, --default to undo)
                                   # --every 2 --start 2026-01-05: every other week from that meeting
+ledger client remind <name> 21:00   # after this, sessions may offer an end-of-session update (--off: no)
 ledger client tickets <name> --off   # a client without tickets: its time is by project
 ledger spent <project>            # time spent over its life, by month (tracked and estimated)
 git log --no-merges --author="you@example.com" --format=%aI | ledger estimate git <project>

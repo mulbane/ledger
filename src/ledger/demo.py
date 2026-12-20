@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import service, timetrack, work
+from . import service, sessions, timetrack, work
 from .config import settings
 from .models import Project
 
@@ -173,7 +173,7 @@ def _seed(db: Session) -> str:
     work.answer_question(db, q.id, answer="Yes, for one release only.", source=SOURCE)
 
     # Activity: a few days of prompts and replies in each project's folder.
-    sessions = [
+    worked = [
         # (days back, project folder, branch, [(start hour, minute, minutes of work)])
         (2, "billing-api", "feature/acme-43-webhook-retries", [(9, 5, 70), (13, 30, 55)]),
         (2, "data-pipeline", "fix/glx-101-nightly-export", [(15, 0, 90)]),
@@ -187,7 +187,7 @@ def _seed(db: Session) -> str:
         (1, "billing-api", "dev", [(18, 0, 40)]),
     ]
     n_events = 0
-    for k, (days_back, folder, branch, spans) in enumerate(sessions):
+    for k, (days_back, folder, branch, spans) in enumerate(worked):
         for j, (hour, minute, length) in enumerate(spans):
             start = at(days_back, hour, minute)
             sid = f"demo-{k}-{j}"
@@ -455,6 +455,62 @@ def _seed(db: Session) -> str:
         source=SOURCE,
         note="reviews webhook and payment changes",
     )
+    # What one session did, saved to paste into a chat: yesterday's and today's.
+    for kind, what, affects, waits_on in (
+        (
+            "production",
+            "Dropped the legacy pricing table.",
+            "Nobody: it had no reads in 30 days.",
+            "",
+        ),
+        ("ready", "The switch to the new billing API, behind its flag.", "", "tech lead"),
+    ):
+        sessions.record_change(
+            db,
+            "billing-api",
+            kind=kind,
+            text=what,
+            affects=affects,
+            waits_on=waits_on,
+            tracker_id="ACME-38" if kind == "production" else "ACME-42",
+            session_id="demo-evening",
+            source=SOURCE,
+        )
+    for day_, title, parts in (
+        (
+            yday,
+            "Billing update: the new API client is in review",
+            {
+                "done": "ACME-42: billing now talks to the new API through one client, so the "
+                "old one can go (billing-api, PR #128).\n"
+                "ACME-38: removed the legacy pricing table a day early (billing-api, PR #126).",
+                "production": "Dropped the legacy pricing table. It had no reads in 30 days, so "
+                "nobody should notice.",
+                "ready": "The switch to the new API sits behind a flag, waiting on an "
+                "OK from the tech lead.",
+                "waiting": "ACME-51, invoice rounding: the finance lead picks between the "
+                "customer's currency and two decimals.",
+            },
+        ),
+        (
+            today,
+            "Webhook retries: working, tests next",
+            {
+                "done": "ACME-43: failed webhook deliveries now retry five times with a growing "
+                "wait, so a short outage no longer loses events (billing-api, PR #131).",
+                "waiting": "ACME-42: the billing API PR still needs a review from the tech lead.",
+            },
+        ),
+    ):
+        sessions.save(
+            db,
+            "demo-evening",
+            "Acme Robotics",
+            title=title,
+            day=day_.isoformat(),
+            source=SOURCE,
+            **parts,
+        )
     n_tokens = _seed_tokens(db, today, tz)
     # A user to open the board with. Only ever made by seeding: never use it for real data.
     from . import users
@@ -466,7 +522,7 @@ def _seed(db: Session) -> str:
     return (
         f"seeded {len(PROJECTS)} projects for 4 made-up clients, {n_handoffs} handoffs, "
         f"{n_events} activity events, {n_tokens} replies' token counts, 2 decisions, "
-        f"3 questions and 2 standups{demo_user}"
+        f"3 questions, 2 changes, 2 standups and 2 session updates{demo_user}"
     )
 
 

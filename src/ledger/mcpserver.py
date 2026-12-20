@@ -16,7 +16,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import service, timetrack, tokens, work
+from . import service, sessions, timetrack, tokens, work
 from .config import settings
 from .db import session
 from .rules import with_names
@@ -56,6 +56,12 @@ save them with `save_standup`.
 When the user decides something that has to go on the tracker, call `record_decision` in that
 same turn, before drafting the post, and `mark_posted` once it's posted. Briefs and standups list
 every decision not yet posted: post or settle those first.
+
+Pass `session`, your own session id, whenever you record something (in Claude Code, run
+`echo $CLAUDE_CODE_SESSION_ID` once), so what you did can be told from other sessions' work. The
+moment you change something on production, or prepare a change that waits for a go-ahead, call
+`record_change`. When the user wraps up and wants an update to paste, call `session_update`, write
+it, show it, and save it with `save_session_update` once they approve.
 
 Hand off with `record_handoff`: the ticket (`tracker_id`, like ABC-123), its state
 ({", ".join(s.task_states)}) and a next step of at most {s.next_step_max} characters. Nothing
@@ -165,6 +171,7 @@ def build(*, trusted: bool = False) -> MCPServer:
         done: str = "",
         remaining: str = "",
         parent: str = "",
+        session: str = "",
     ) -> str:
         """Where a ticket stands: `tracker_id` (ABC-123), `state` (todo, started, in progress,
         blocked, in review, approved, merged into parent, done), `update` and `next_step`.
@@ -181,8 +188,9 @@ def build(*, trusted: bool = False) -> MCPServer:
         `next_step`: this ticket's own next step, in plain words (at most 140 characters).
         `at` (YYYY-MM-DD or an ISO time) only to backfill earlier work: when that change really
         happened. `title`: the ticket's short title from the tracker, the first time you record
-        a ticket. `done` and `remaining` are refused unless this instance allows handoff
-        notes."""
+        a ticket. `session`: your own session id (in Claude Code, $CLAUDE_CODE_SESSION_ID), so
+        your end-of-session update has it. `done` and `remaining` are refused unless this
+        instance allows handoff notes."""
 
         def fn(db):
             h = work.record(
@@ -198,6 +206,7 @@ def build(*, trusted: bool = False) -> MCPServer:
                 source=SOURCE,
                 done=done,
                 remaining=remaining,
+                session_id=session,
             )
             db.flush()
             out = {"recorded": True, "project": h.project.name, "tracker_id": h.tracker_id}
@@ -207,6 +216,9 @@ def build(*, trusted: bool = False) -> MCPServer:
                     f"(its short title from the tracker, at most {settings().title_max} "
                     "characters)."
                 )
+            late = sessions.reminder(db, h.project, h.session_id)
+            if late:
+                out["session_update"] = late
             return out
 
         return run(ctx, fn)
@@ -294,13 +306,18 @@ def build(*, trusted: bool = False) -> MCPServer:
         return run(ctx, fn)
 
     @server.tool(annotations=WRITE, structured_output=False)
-    def record_decision(ctx: Context, project: str, tracker_id: str, text: str) -> str:
+    def record_decision(
+        ctx: Context, project: str, tracker_id: str, text: str, session: str = ""
+    ) -> str:
         """The user decided something that has to go on the tracker: record it in the same turn,
         before drafting the post. Short, no people's names. It appears in every brief and
-        standup until you call mark_posted with the id this returns."""
+        standup until you call mark_posted with the id this returns. `session`: your own session
+        id."""
 
         def fn(db):
-            d = work.record_decision(db, project, tracker_id=tracker_id, text=text, source=SOURCE)
+            d = work.record_decision(
+                db, project, tracker_id=tracker_id, text=text, source=SOURCE, session_id=session
+            )
             db.flush()
             return {"recorded": True, "id": d.id, "tracker_id": d.tracker_id}
 
@@ -329,15 +346,27 @@ def build(*, trusted: bool = False) -> MCPServer:
 
     @server.tool(annotations=WRITE, structured_output=False)
     def record_question(
-        ctx: Context, project: str, question: str, tracker_id: str = "", ask: str = ""
+        ctx: Context,
+        project: str,
+        question: str,
+        tracker_id: str = "",
+        ask: str = "",
+        session: str = "",
     ) -> str:
         """A question the user should take into their conversations: written to stand on its
         own, with the ticket if there is one and who to ask as a role, not a name. It stays in
-        briefs, standups and the today view until it's ticked off."""
+        briefs, standups and the today view until it's ticked off. `session`: your own session
+        id."""
 
         def fn(db):
             q = work.record_question(
-                db, project, text=question, tracker_id=tracker_id, ask=ask, source=SOURCE
+                db,
+                project,
+                text=question,
+                tracker_id=tracker_id,
+                ask=ask,
+                source=SOURCE,
+                session_id=session,
             )
             db.flush()
             return {"recorded": True, "id": q.id}
@@ -351,6 +380,103 @@ def build(*, trusted: bool = False) -> MCPServer:
         def fn(db):
             q = work.answer_question(db, id, answer=answer, source=SOURCE)
             return {"answered": True, "id": q.id}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def record_change(
+        ctx: Context,
+        project: str,
+        kind: str,
+        what: str,
+        tracker_id: str = "",
+        affects: str = "",
+        waits_on: str = "",
+        session: str = "",
+    ) -> str:
+        """Record a change as it happens, so the end-of-session update and the standup don't
+        depend on memory. `kind`: "production" (you changed something there) or "ready"
+        (prepared, waiting for a go-ahead). `what`: one plain sentence. `affects`: whether it
+        affects anyone's work, and how ("nobody", "deploys pause for ten minutes"). `waits_on`,
+        with "ready": whose go-ahead, as a role. `session`: your own session id. No names of
+        people, hostnames, account numbers or credentials. Recording isn't permission: only
+        change production when the user told you to."""
+
+        def fn(db):
+            c = sessions.record_change(
+                db,
+                project,
+                kind=kind,
+                text=what,
+                tracker_id=tracker_id,
+                affects=affects,
+                waits_on=waits_on,
+                session_id=session,
+                source=SOURCE,
+            )
+            db.flush()
+            return {"recorded": True, "id": c.id, "kind": c.kind}
+
+        return run(ctx, fn)
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def settle_change(ctx: Context, id: int, applied: bool, affects: str = "") -> str:
+        """A "ready" change (`ready_not_applied` in the brief) was applied: from now on it's a
+        production change, with whom it `affects`. applied=false: it won't be, and is removed."""
+        return run(
+            ctx,
+            lambda db: {
+                "id": id,
+                "done": sessions.settle_change(db, id, applied, affects=affects, source=SOURCE),
+            },
+        )
+
+    @server.tool(annotations=READ, structured_output=False)
+    def session_update(ctx: Context, session: str = "", client: str = "") -> str:
+        """For the update the user pastes into a chat when a session wraps up: what this one
+        session did and where things stand, not a day's or a client's roll-up. Returns what
+        Ledger recorded under your `session` id since its last update from an earlier day, and
+        the shape to write it in. You know what you actually did: write it from both, never
+        adding what neither shows. `client`: only that client's part."""
+        return run(ctx, lambda db: sessions.facts(db, session, client))
+
+    @server.tool(annotations=WRITE, structured_output=False)
+    def save_session_update(
+        ctx: Context,
+        client: str,
+        title: str,
+        done: str = "",
+        production: str = "",
+        ready: str = "",
+        waiting: str = "",
+        session: str = "",
+        date: str = "",
+    ) -> str:
+        """Save this session's update for a client, only after the user approves it. `title`: one
+        line. Each part is plain text, one sentence per line, empty when there is nothing:
+        `done`, `production` (changed there), `ready` (not applied yet), `waiting`. Saving again
+        the same day replaces it. Returns `paste`: the text to give the user."""
+
+        def fn(db):
+            u = sessions.save(
+                db,
+                session,
+                client,
+                title=title,
+                done=done,
+                production=production,
+                ready=ready,
+                waiting=waiting,
+                day=date,
+                source=SOURCE,
+            )
+            db.flush()
+            return {
+                "saved": True,
+                "client": u.client,
+                "date": u.day.isoformat(),
+                "paste": sessions.for_people(db, u),
+            }
 
         return run(ctx, fn)
 

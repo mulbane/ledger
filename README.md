@@ -66,6 +66,9 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   until you're done with them.
 - **Standups** short enough to say out loud, ready on Today before the meeting: daily, weekly or
   every other week, per client. See [standups](docs/standups.md).
+- **An update when a session wraps up**, ready to paste into a chat: what that session did, what it
+  changed on production, what's ready but not applied, and what's waiting. See
+  [session updates](docs/session-updates.md).
 - **The week** on one page, by client and project: hours, AI usage, which tickets were finished and
   the latest on the others. See [the week](docs/time-tracking.md#the-week).
 - **Time per ticket** from session activity, rounded fairly, for whatever time tracker each client
@@ -104,7 +107,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.0`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.1`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More
@@ -114,6 +117,7 @@ stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.0`), or `:0
 - [AI usage](docs/tokens.md): where the counts come from, prices, your subscription
 - [Troubleshooting](docs/troubleshooting.md): the setup code, Connect, the time hook, permissions
 - [Clients](docs/clients.md): time trackers, a client inside another, clients without tickets, archiving
+- [Session updates](docs/session-updates.md): what one session did, ready to paste
 - [Scheduled sessions](docs/scheduled-sessions.md): a standup written each morning by the assistant you're signed in to
 - [Configuration](docs/configuration.md): every setting and its default
 - [Sign-in and security](docs/authentication.md): local accounts, OIDC, tokens, what's protected
@@ -159,6 +163,10 @@ no other.
 asks. People are named by role; keep a people list and their names show next to it.
 
 ![Standups](docs/screenshots/standups.jpg)
+
+**A session update:** what one session did, saved once you approve it and ready to copy into a chat.
+
+![A session update](docs/screenshots/session-update.jpg)
 
 **People** (optional, per client): who's who, their handles on each service, what they own, and
 the questions waiting for them. Sessions suggest people as they meet them; you confirm each one.

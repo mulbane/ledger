@@ -16,6 +16,13 @@ ids, states and short next steps. The ticket's detail stays in the tracker.
 - When I decide something that has to go on the tracker: `record_decision` in that same turn,
   then `mark_posted` once it's posted.
 - A question I should take into a conversation: `record_question`, with who to ask as a role.
+- Pass `session` (your own session id: in Claude Code, `echo $CLAUDE_CODE_SESSION_ID`; leave it out if you can't tell)
+  whenever you record something, so this session's work can be told from another's.
+- The moment you change something on production, or prepare a change that waits for a go-ahead:
+  `record_change` (`production` or `ready`), with whom it affects or whose OK it waits on. Once a
+  ready one is applied, `settle_change`.
+- When I'm wrapping up and want an update: call `session_update`, write it from that record and
+  what you did, show it to me, and save it with `save_session_update` only after I approve it.
 - Checking a day's time (every day, before it's entered): from `time_day`, check each `possible`
   block and each row with `ticket_from` "branch" against the session logs (what was asked around
   those times). Show me ONE list with a suggestion per item (keep, drop, or move to a ticket),

@@ -73,6 +73,9 @@
     <label for="ds-time">Meeting time</label>
     <input id="ds-time" name="time" type="time" value="{{ setup.schedule.time }}">
     <span class="why">The draft updates until then, and is kept as the day's notes if none were saved.</span>
+    <label for="ds-remind">Remind sessions about an end-of-session update after</label>
+    <input id="ds-remind" name="update_reminder" type="time" value="{{ setup.update_reminder }}">
+    <span class="why">Blank: no reminder. A session still working past this time is told it can offer you one to paste.</span>
     <button type="submit" class="primary">Save</button>
   </form>
 </dialog>
