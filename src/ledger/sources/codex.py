@@ -27,7 +27,7 @@ model from those readings. Never anything said.
 
 from __future__ import annotations
 
-from .claude_code import _fill
+from .claude_code import SWEEP, _fill
 
 _TOKEN = r"""
 def ledger_token():
@@ -87,11 +87,13 @@ if d.get("hook_event_name") == "Stop":
     # Codex needs JSON from a Stop hook; an empty object changes nothing.
     printf '{}\n'
     # Then import this session's log too, so anything the line above missed (Ledger
-    # unreachable, no network) fills itself in. Already-recorded events are skipped.
+    # unreachable, no network) fills itself in, and, at most every 10 minutes, other logs
+    # changed lately, so a session that ended while Ledger was down gets in too.
+    # Already-recorded events are skipped.
     tp="${stop#stop:}"
     imp="$(dirname "$0")/ledger-import.py"
     if [ -n "$tp" ] && [ -f "$tp" ] && [ -f "$imp" ]; then
-      ( python3 "$imp" --transcript "$tp" >/dev/null 2>&1 & )
+      ( python3 "$imp" --transcript "$tp" --recent >/dev/null 2>&1 & )
     fi ;;
   esac ;;
 esac
@@ -108,16 +110,18 @@ anything said. Safe to run again: Ledger skips what it already has.
   python3 ledger-import.py                    # every session log in $CODEX_HOME/sessions
   python3 ledger-import.py --since 2026-01-01
   python3 ledger-import.py --transcript FILE  # one session (the Stop hook does this)
+  python3 ledger-import.py --recent           # logs changed lately (so does the hook)
 
 Codex's log format isn't a stable interface: lines this can't use are skipped and counted.
 """
-import argparse, glob, json, os, sys, urllib.request
+import argparse, glob, json, os, sys, time, urllib.request
 
 URL = "__URL__/api/activity/batch"
 USAGE_URL = "__URL__/api/usage/batch"
 TURNS = {"task_started": "prompt", "task_complete": "stop"}
 '''
     + _TOKEN
+    + SWEEP
     + r"""
 
 def folder(cwd):
@@ -246,16 +250,42 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--since", default="")
     a.add_argument("--transcript", default="")
+    a.add_argument("--recent", action="store_true",
+                   help="also logs changed since the last sweep (at most every 10 min)")
     args = a.parse_args()
     home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
     token = ledger_token()
-    files = ([args.transcript] if args.transcript else
-             sorted(glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl"))))
+    logs = os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl")
+    every = lambda: sorted(glob.glob(logs))
+    files = [args.transcript] if args.transcript else [] if args.recent else every()
+    got = run(files, args.since, token)
+    if got is None:
+        return 1
+    if args.recent:
+        state_file = os.path.join(home, "ledger-sweep.json")
+        state, now = sweep_state(state_file), time.time()
+        if now - float(state.get("tried") or 0) >= SWEEP_EVERY:
+            save_sweep_state(state_file, {**state, "tried": now})
+            more = [f for f in changed_lately(every(), state, now) if f not in files]
+            # Codex marks each turn's end itself, so a session found mid-turn is read as is.
+            swept = run(more, max(args.since, iso(now - SWEEP_DAYS * 86400)), token)
+            if swept is None:
+                return 1
+            save_sweep_state(state_file, {"tried": now, "done": now})
+            got = [a + b for a, b in zip(got, swept)]
+    n, evs, added, there, unusable, used, tok = got
+    print(f"{n} session logs, {evs} events: {added} added, {there} already there "
+          f"or out of range; {unusable} unrecognised lines skipped; {used} token readings: "
+          f"{tok} added")
+
+
+def run(files, since, token):
+    "Import these logs; (logs, events, added, skipped, unusable lines, readings, added), or None."
     evs, used, unusable = [], [], 0
     for f in files:
         try:
-            found, skipped, turns = events(f, args.since)
-            used += usage(f, args.since)
+            found, skipped, turns = events(f, since)
+            used += usage(f, since)
         except OSError as e:
             print(f"ledger: couldn't read {f} ({e.strerror}); skipped it", file=sys.stderr)
             continue
@@ -265,13 +295,11 @@ def main():
         unusable += skipped
     got = send(URL, evs, "events", token)
     if got is None:
-        return 1
+        return None
     tok = send(USAGE_URL, used, "records", token, optional=True)
     if tok is None:
-        return 1
-    print(f"{len(files)} session logs, {len(evs)} events: {got[0]} added, {got[1]} already there "
-          f"or out of range; {unusable} unrecognised lines skipped; {len(used)} token readings: "
-          f"{tok[0]} added")
+        return None
+    return [len(files), len(evs), got[0], got[1], unusable, len(used), tok[0]]
 
 
 if __name__ == "__main__":

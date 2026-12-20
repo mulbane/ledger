@@ -192,7 +192,11 @@ Add the hook to `~/.claude/settings.json`:
 
 The hook runs in the background and always exits 0, so it never holds a session up. After each
 reply it also imports that session's transcript, so events missed while Ledger was unreachable
-fill themselves in. To import past sessions once: `python3 ~/.claude/hooks/ledger-import.py
+fill themselves in. At most every 10 minutes it also re-imports other transcripts changed since
+the last time that worked (subagents' too, at most two days back), so a session that ended while
+Ledger was down gets in with the next reply anywhere (`ledger-import.py --recent`; it keeps its
+place in `ledger-sweep.json` beside the token). A session it finds mid-turn is read up to its last
+finished turn, and the rest on a later run. To import past sessions once: `python3 ~/.claude/hooks/ledger-import.py
 --since 2026-01-01` (at most `backfill_days` back). The scripts read the token from
 `$LEDGER_TOKEN_FILE`, then `client_token_file`, then `$CLAUDE_CONFIG_DIR/ledger-token`, then
 `~/.ledger-token`. Folders that match no project show on the Time page, where you assign them.
@@ -228,7 +232,8 @@ Codex skips new or changed hooks until you do, so time tracking starts after tha
 this step too; it doesn't do it for you, since the trust step is Codex's own safety check.
 
 As with Claude Code, the hook runs in the background and always exits 0, and after each reply it
-imports that session's log. To import past sessions once:
+imports that session's log, and at most every 10 minutes other logs changed lately
+(`--recent`, in `$CODEX_HOME/ledger-sweep.json`). To import past sessions once:
 `python3 ~/.codex/hooks/ledger-import.py --since 2026-01-01` (at most `backfill_days` back). It
 reads every `sessions/YYYY/MM/DD/rollout-*.jsonl` under `$CODEX_HOME` (else `~/.codex`), and
 takes each turn's start and finish (`task_started`, `task_complete`), with the folder and branch
@@ -253,8 +258,9 @@ importer never finds it either.
 Your sessions carry on as normal; nothing waits for Ledger. While it's off:
 
 - **Time** isn't lost. The hook fails quietly, and the next time a session replies with Ledger
-  running, that session's whole transcript is imported. Sessions that ended while Ledger was off
-  aren't imported on their own: once it's back, run
+  running, that session's whole transcript is imported, and so are the other sessions changed in
+  the last two days, including ones that ended while Ledger was off. If it was off for longer, or
+  no session has replied since, run
   `python3 ~/.claude/hooks/ledger-import.py --since <the day it stopped>` (for Codex,
   `python3 ~/.codex/hooks/ledger-import.py --since <the day it stopped>`).
   Claude Code deletes old transcripts (after 30 days by default, `cleanupPeriodDays`), so do it

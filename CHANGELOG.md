@@ -4,6 +4,17 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.2
+
+- **Sessions that ended while Ledger was down get in on their own.** After a reply, the hook now
+  also re-imports other transcripts changed in the last two days (subagents' too), at most every
+  10 minutes and only those changed since the last time it worked, so a session whose last replies
+  happened while Ledger was unreachable no longer waits for a hand-run import. A session found
+  mid-turn is read up to its last finished turn. Same for Codex. By hand:
+  `ledger-import.py --recent`.
+- **Upgrading:** run Connect again (or download the hook and importer again) to get the new
+  scripts. Codex skips a changed hook until you trust it again with `/hooks`.
+
 ## 0.4.1
 
 - **End-of-session updates.** When you wrap up, ask the session for an update: it gets Ledger's

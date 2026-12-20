@@ -31,6 +31,53 @@ def ledger_token():
     raise SystemExit("ledger: no token file found")
 """
 
+#: The sweep (`--recent`), shared by both importers. After a reply the hook also re-imports other
+#: transcripts changed lately, so a session whose last replies happened while Ledger was
+#: unreachable, and that then ended, still gets in (#64). Cheap: at most every SWEEP_EVERY
+#: seconds, and only files changed since the last sweep that got through.
+SWEEP = r"""
+SWEEP_DAYS = 2  # how far back a sweep looks
+SWEEP_EVERY = 600  # seconds between sweeps, at most one
+SWEEP_SLACK = 120  # a file written while the last sweep ran is read again
+
+
+def sweep_state(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_sweep_state(path, d):
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def changed_lately(paths, state, now):
+    "The files changed since the last sweep that got through, at most SWEEP_DAYS back."
+    after = max(now - SWEEP_DAYS * 86400, float(state.get("done") or 0) - SWEEP_SLACK)
+    out = []
+    for p in paths:
+        try:
+            if os.path.getmtime(p) >= after:
+                out.append(p)
+        except OSError:
+            pass
+    return out
+
+
+def iso(t):
+    import datetime
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+"""
+
 HOOK = (
     r"""#!/bin/bash
 # Ledger's activity hook for Claude Code. Runs on every prompt (UserPromptSubmit) and every
@@ -95,11 +142,13 @@ urllib.request.urlopen(req, timeout=2)
 PY
 )
 # After a reply: import this session's transcript too, so anything the line above missed
-# (Ledger unreachable, no network) fills itself in. Already-recorded events are skipped.
+# (Ledger unreachable, no network) fills itself in, and, at most every 10 minutes, other
+# transcripts changed lately, so a session that ended while Ledger was down gets in too.
+# Already-recorded events are skipped.
 case "$input" in *'"Stop"'*)
   tp=$(printf '%s' "$input" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("transcript_path",""))' 2>/dev/null)
   imp="$(dirname "$0")/ledger-import.py"
-  [ -n "$tp" ] && [ -f "$imp" ] && ( python3 "$imp" --transcript "$tp" >/dev/null 2>&1 & ) ;;
+  [ -n "$tp" ] && [ -f "$imp" ] && ( python3 "$imp" --transcript "$tp" --recent >/dev/null 2>&1 & ) ;;
 esac
 exit 0
 """
@@ -115,8 +164,9 @@ Safe to run again: Ledger skips what it already has.
   python3 ledger-import.py                    # every transcript in $CLAUDE_CONFIG_DIR
   python3 ledger-import.py --since 2026-01-01
   python3 ledger-import.py --transcript FILE  # one session (the Stop hook does this)
+  python3 ledger-import.py --recent           # transcripts changed lately (so does the hook)
 """
-import argparse, glob, json, os, sys, urllib.request
+import argparse, glob, json, os, sys, time, urllib.request
 
 URL = "__URL__/api/activity/batch"
 USAGE_URL = "__URL__/api/usage/batch"
@@ -127,6 +177,7 @@ SKIP = ("<task-notification", "<local-command-stdout", "<cross-session-message",
 AUTOMATED = ("<task-notification", "<cross-session-message", "<artifact-content-authored-by-others")
 '''
     + _TOKEN
+    + SWEEP
     + r"""
 
 def folder(cwd):
@@ -168,7 +219,28 @@ def is_prompt(d):
     return False
 
 
-def events(path, since):
+# How far a transcript is settled: None when its last reply finished its turn, else the time of
+# the last reply that did. A sweep can find a session mid-turn; what comes after waits for a later
+# run, so no turn is ended early and no count is taken before it's final.
+def finished_until(path):
+    last = done = None
+    for line in open(path, errors="replace"):
+        if '"assistant"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        m = d.get("message")
+        if d.get("type") != "assistant" or not isinstance(m, dict) or not d.get("timestamp"):
+            continue
+        last = m.get("stop_reason")
+        if last not in (None, "tool_use"):
+            done = d["timestamp"]
+    return None if last not in (None, "tool_use") else (done or "")
+
+
+def events(path, since, until=None):
     out, last_reply, ctx = [], None, None
     for line in open(path, errors="replace"):
         try:
@@ -176,7 +248,7 @@ def events(path, since):
         except ValueError:
             continue
         ts = d.get("timestamp")
-        if not ts or ts < since:
+        if not ts or ts < since or (until is not None and ts > until):
             continue
         if is_prompt(d):
             if last_reply and ctx:
@@ -198,7 +270,7 @@ def events(path, since):
     return out
 
 
-def usage(path, since):
+def usage(path, since, until=None):
     "Each reply's token counts, once per message id (its lines repeat them)."
     out = {}
     for line in open(path, errors="replace"):
@@ -213,6 +285,8 @@ def usage(path, since):
             continue
         u, mid, ts = m.get("usage"), m.get("id"), d.get("timestamp")
         if not isinstance(u, dict) or not mid or not ts or ts < since:
+            continue
+        if until is not None and ts > until:
             continue
         model = m.get("model") or ""
         if not model or model.startswith("<"):
@@ -267,28 +341,65 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--since", default="")
     a.add_argument("--transcript", default="")
+    a.add_argument("--recent", action="store_true",
+                   help="also transcripts changed since the last sweep (at most every 10 min)")
     args = a.parse_args()
     cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     token = ledger_token()
+    all_main = lambda: glob.glob(os.path.join(cfg, "projects", "*", "*.jsonl"))
+    all_sub = lambda: glob.glob(os.path.join(cfg, "projects", "*", "*", "subagents", "*.jsonl"))
     if args.transcript:
         files = [args.transcript]
         subagents = glob.glob(os.path.join(args.transcript[:-6], "subagents", "*.jsonl"))
+    elif args.recent:
+        files, subagents = [], []
     else:
-        files = glob.glob(os.path.join(cfg, "projects", "*", "*.jsonl"))
-        subagents = glob.glob(os.path.join(cfg, "projects", "*", "*", "subagents", "*.jsonl"))
-    evs = [e for f in files for e in events(f, args.since)]
-    used = {}
+        files, subagents = all_main(), all_sub()
+    got = run(files, subagents, args.since, {}, token)
+    if got is None:
+        return 1
+    if args.recent:
+        state_file = os.path.join(cfg, "ledger-sweep.json")
+        state, now = sweep_state(state_file), time.time()
+        if now - float(state.get("tried") or 0) >= SWEEP_EVERY:
+            save_sweep_state(state_file, {**state, "tried": now})
+            mine = set(files + subagents)
+            more = [f for f in changed_lately(all_main(), state, now) if f not in mine]
+            more_sub = [f for f in changed_lately(all_sub(), state, now) if f not in mine]
+            since = max(args.since, iso(now - SWEEP_DAYS * 86400))
+            until = {f: finished_until(f) for f in more + more_sub}
+            swept = run(more, more_sub, since, until, token)
+            if swept is None:
+                return 1
+            save_sweep_state(state_file, {"tried": now, "done": now})
+            got = [a + b for a, b in zip(got, swept)]
+    n, evs, added, there, used, tok = got
+    print(f"{n} transcripts, {evs} events: {added} added, {there} already there "
+          f"or out of range; {used} replies' token counts: {tok} added")
+
+
+def run(files, subagents, since, until, token):
+    "Import these transcripts; (files, events, added, skipped, replies, added), or None."
+    evs, used = [], {}
+    for f in files:
+        try:
+            evs += events(f, since, until.get(f))
+        except OSError:
+            continue  # gone since it was listed (Claude Code cleans up old ones)
     for f in files + subagents:
-        for rec in usage(f, args.since):
+        try:
+            recs = usage(f, since, until.get(f))
+        except OSError:
+            continue
+        for rec in recs:
             used.setdefault(rec["key"], rec)  # a resumed session repeats earlier replies
     got = send(URL, evs, "events", token)
     if got is None:
-        return 1
+        return None
     tok = send(USAGE_URL, list(used.values()), "records", token, optional=True)
     if tok is None:
-        return 1
-    print(f"{len(files)} transcripts, {len(evs)} events: {got[0]} added, {got[1]} already there "
-          f"or out of range; {len(used)} replies' token counts: {tok[0]} added")
+        return None
+    return [len(files), len(evs), got[0], got[1], len(used), tok[0]]
 
 
 if __name__ == "__main__":
