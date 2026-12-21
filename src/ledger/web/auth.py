@@ -550,9 +550,11 @@ def signed_out():
 
 async def middleware(request: Request, call_next):
     """Board pages need a signed-in user in `local` and `oidc` modes."""
-    m = mode()
     path = request.url.path
-    if m == "none" or path.startswith(OPEN):
+    if path.startswith(OPEN):  # before mode(), which can read the database (#70)
+        return await call_next(request)
+    m = mode()
+    if m == "none":
         return await call_next(request)
     if m == "oidc" and not configured() and not passwords_allowed():
         return _not_configured()

@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.3
+
+- **A burst of pages no longer locks up the database.** Most pages held one database connection
+  while they waited for a second, so with enough pages opened at once (a dashboard, a link
+  checker, many tabs reloading) every one waited on the others until they all failed after 30
+  seconds. Each request now holds one connection at most. Present since 0.1.0.
+- **`/healthz` answers on a connection of its own,** so a busy board doesn't fail its readiness
+  probe while the database is fine.
+
 ## 0.4.2
 
 - **Sessions that ended while Ledger was down get in on their own.** After a reply, the hook now

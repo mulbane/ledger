@@ -33,7 +33,7 @@ from .. import (
     work,
 )
 from ..config import settings
-from ..db import session
+from ..db import reachable, reading, session
 from ..models import ActivityEvent, Handoff, TimeEntry
 from ..rules import short_title, with_names
 from ..sources import claude_code, codex
@@ -95,7 +95,7 @@ def _named(text, client) -> str:
     """Standup text with names next to roles, when the client's people list is on."""
     if not text or not client:
         return text or ""
-    with session() as db:
+    with reading() as db:
         people = service.people_shown(db, client)
     return with_names(text, people) if people else text
 
@@ -107,7 +107,7 @@ def _named_in(text, project) -> str:
     """Like `named`, for text that belongs to a project (a question's who-to-ask)."""
     if not text or not project:
         return text or ""
-    with session() as db:
+    with reading() as db:
         try:
             client = service.find(db, project).client
         except LookupError:
@@ -156,13 +156,9 @@ def favicon(dot: str = ""):
 
 @app.get("/healthz", response_class=PlainTextResponse)
 def healthz():
-    """Up and able to read its database; 503 otherwise, so probes and compose notice."""
-    from sqlalchemy import text
-
-    try:
-        with session() as db:
-            db.execute(text("SELECT 1"))
-    except Exception:
+    """Up and able to read its database; 503 otherwise, so probes and compose notice. Asks on a
+    connection of its own, so pages using every pooled one don't make it look down (#70)."""
+    if not reachable():
         return PlainTextResponse("database unavailable", status_code=503)
     return "ok"
 
@@ -181,7 +177,7 @@ def _page(request: Request, template: str, **ctx):
     ctx.setdefault("note", request.query_params.get("note", ""))  # what was just done, or why not
     ctx.setdefault("setup", _client_setup(ctx.get("client")))
     if ctx.get("client_names"):
-        with session() as db:
+        with reading() as db:
             ctx.setdefault(
                 "client_parents", {n: service.parent_of(db, n) for n in ctx["client_names"]}
             )
@@ -211,7 +207,7 @@ def _waiting(client: str | None = None) -> dict:
     from ..models import ActivityEvent, Decision, TimeEntry
 
     tz = _tz()
-    with session() as db:
+    with reading() as db:
         names = _client_names(db)
         everyone = not client or client == timetrack.ALL
         mine = list(service.projects(db)) if everyone else timetrack.mine(db, client)
@@ -299,7 +295,7 @@ def _client_setup(client: str | None) -> dict | None:
     standups, tickets. None for All or no client."""
     if not client or client in (timetrack.ALL, timetrack.NO_CLIENT):
         return None
-    with session() as db:
+    with reading() as db:
         if not timetrack.mine(db, client):
             return None
         return {
@@ -977,7 +973,7 @@ def people_page(request: Request):
 def _has_people(client) -> bool:
     if not client or client in (timetrack.ALL, timetrack.NO_CLIENT):
         return False
-    with session() as db:
+    with reading() as db:
         return bool(service.people(db, client)["people"])
 
 
