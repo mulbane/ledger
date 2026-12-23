@@ -1297,10 +1297,11 @@ async def time_add(request: Request, day: str):
     else:
         with session() as db:
             try:
-                timetrack.add_entry(
+                t = timetrack.add_entry(
                     db, f.get("project", ""), start, end, f.get("tracker_id"), f.get("note")
                 )
-                note = "Saved."
+                said = timetrack.correction_note(timetrack.correction_check(db, t))
+                note = f"Saved. {said}" if said else "Saved."
             except (service.WriteRefused, LookupError) as e:
                 db.rollback()
                 note = str(e)

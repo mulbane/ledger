@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -179,6 +180,99 @@ def test_unbillable_time_cuts_what_it_overlaps(s, board):
         v = timetrack.day(db, "Acme Robotics", d)
         assert v["minutes"] == 45 and len(v["excluded"]) == 1, "the exclusion cuts it; 50 -> 45"
     assert "Not billable" in board.get(f"/time/{d.isoformat()}").text
+
+
+def test_a_correction_never_bills_over_a_not_billable_stretch(s, board):
+    """#75: a not-billable stretch wins over a correction, whichever was entered first."""
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        timetrack.exclude(
+            db, "Acme Robotics", t0 + timedelta(minutes=90), t0 + timedelta(minutes=120), "errand"
+        )
+    board.post(
+        f"/time/{d.isoformat()}/entries",
+        data={
+            "client": "Acme Robotics",
+            "start": "09:00",
+            "end": "12:00",
+            "project": "billing-api",
+            "tracker_id": "ACME-42",
+        },
+    )
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 150, "3h less the half hour marked not billable"
+        row = next(r for r in v["rows"] if r["kind"] == "entry")
+        assert [
+            (a.astimezone(tz).strftime("%H:%M"), b.astimezone(tz).strftime("%H:%M"))
+            for a, b in row["skips"]
+        ] == [("10:30", "11:00")]
+        out = timetrack.for_session(v)
+        assert out["rows"][0]["skips_not_billable"] == ["10:30-11:00"]
+    page = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    assert "leaves out" in page and "not billable" in page
+
+
+def test_a_copy_of_the_tracker_keeps_its_minutes_over_an_earlier_not_billable_mark(s):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        timetrack.exclude(db, "Acme Robotics", t0, t0 + timedelta(minutes=30), "errand")
+    with session() as db:
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(hours=1), "ACME-42", exact=True)
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["minutes"] == 60
+
+
+def test_a_correction_says_when_it_bills_more_than_was_worked(s, board):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        for minutes in range(0, 100, 20):  # worked 9:00 to 10:40
+            for kind, at in (("prompt", minutes), ("stop", minutes + 20)):
+                timetrack.record(
+                    db,
+                    dir="billing-api",
+                    branch="acme-42-retries",
+                    session_id="s1",
+                    event=kind,
+                    at=t0 + timedelta(minutes=at),
+                )
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["exact_minutes"] == 100
+    r = board.post(
+        f"/time/{d.isoformat()}/entries",
+        data={
+            "client": "Acme Robotics",
+            "start": "09:00",
+            "end": "12:00",
+            "project": "billing-api",
+            "tracker_id": "ACME-42",
+        },
+    )
+    assert "It bills 3h 00m; 1h 40m was worked inside it." in r.text
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 180, "it still bills what was entered: saying so is all it does"
+        assert timetrack.for_session(v)["rows"][0]["worked_inside"] == 100
+    assert (
+        "1h 40m worked inside it" in board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    )
+    with session() as db:  # a correction that bills what was worked says nothing
+        t = timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=100), "ACME-42")
+        c = timetrack.correction_check(db, t)
+        assert c["worked_inside"] is None and timetrack.correction_note(c) == ""
+    with session() as db:  # nor does a meeting entered where nothing was computed
+        t = timetrack.add_entry(db, "billing-api", t0 + timedelta(hours=5), t0 + timedelta(hours=6))
+        assert timetrack.correction_check(db, t)["worked_inside"] is None
 
 
 def test_overlapping_hand_entries_count_each_minute_once(s):
@@ -1087,3 +1181,34 @@ def test_settle_day_applies_every_answer_or_none(s):
             source="test",
         )
     assert done == {"kept": 1, "dropped": 0, "corrected": 1, "not_billable": 1}
+
+
+def test_correct_time_tells_the_session_what_it_left_out(s, board):
+    from test_web import _rpc
+
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        _, tok = tokens.new(db, "session")
+    args = {"client": "Acme Robotics", "reason": "errand"}
+    args |= {"start": (t0 + timedelta(minutes=30)).isoformat()}
+    args |= {"end": (t0 + timedelta(minutes=60)).isoformat()}
+
+    def call(name, **a):
+        r = _rpc(board, tok, "tools/call", {"name": name, "arguments": a}).json()
+        return json.loads(r["result"]["content"][0]["text"])
+
+    assert call("exclude_time", **args)["excluded"]
+    out = call(
+        "correct_time",
+        project="billing-api",
+        start=t0.isoformat(),
+        end=(t0 + timedelta(hours=2)).isoformat(),
+        tracker_id="ACME-42",
+    )
+    assert out["skips_not_billable"] == ["09:30-10:00"] and out["worked_inside_minutes"] is None
+    assert out["note"] == "It leaves out 09:30-10:00, marked not billable."
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["minutes"] == 90

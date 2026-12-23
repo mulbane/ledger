@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.4
+
+- **A correction never bills over a not-billable stretch** (#75). A stretch marked not billable
+  used to lose to any correction entered after it, so correcting a morning billed the errand
+  marked inside it. It now wins whichever came first. A correction that bills a rounding step or
+  more over what was worked inside it says so when it's saved, on the Time page and in
+  `correct_time`'s answer, and names any not-billable stretch it leaves out.
+
 ## 0.4.3
 
 - **A burst of pages no longer locks up the database.** Most pages held one database connection

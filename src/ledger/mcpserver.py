@@ -681,7 +681,8 @@ def build(*, trusted: bool = False) -> MCPServer:
         exact: bool = False,
     ) -> str:
         """The user's correction of computed time (ISO times with a timezone): replaces whatever
-        was computed in that stretch, like the Correct button. Only when they ask for it.
+        was computed in that stretch, like the Correct button. Only when they ask for it. A
+        not-billable stretch inside it stays not billable; pass on the answer's `note`, if any.
         `exact`: copied from the time tracker as it is there (a day entered before Ledger knew
         about it): its minutes are kept, not rounded, so Ledger matches the tracker."""
 
@@ -695,8 +696,22 @@ def build(*, trusted: bool = False) -> MCPServer:
                 note or None,
                 exact=exact,
             )
-            db.flush()
-            return {"corrected": True, "id": t.id, "exact": exact}
+            c = timetrack.correction_check(db, t)
+            tz = ZoneInfo(settings().timezone)
+            return {
+                "corrected": True,
+                "id": t.id,
+                "exact": exact,
+                # Minutes worked inside it, when it bills a step or more over them; and the
+                # not-billable stretches it leaves out (they always win). Tell the user (#75).
+                "worked_inside_minutes": round(c["worked_inside"])
+                if c["worked_inside"] is not None
+                else None,
+                "skips_not_billable": [
+                    f"{a.astimezone(tz):%H:%M}-{b.astimezone(tz):%H:%M}" for a, b in c["skips"]
+                ],
+                "note": timetrack.correction_note(c),
+            }
 
         return run(ctx, fn)
 

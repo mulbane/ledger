@@ -266,16 +266,19 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     excluded = [t for t in all_entries if t.excluded]
     proposals = [t for t in all_entries if t.proposed]
     # Hand-entered stretches that overlap: the most recent replaces the earlier ones, so each
-    # minute counts once.
+    # minute counts once. A not-billable stretch wins over a correction whichever came first
+    # (#75); a day copied from the tracker (`exact`) keeps its minutes unless marked after it.
     pieces = []  # (entry, start, end)
     for t in entries:
         later = [
             (o.start, o.end)
             for o in entries + excluded
-            if o is not t and (o.created_at, o.id) > (t.created_at, t.id)
+            if o is not t
+            and ((o.excluded and not t.exact) or (o.created_at, o.id) > (t.created_at, t.id))
         ]
         for b in subtract([Block(None, max(t.start, start), min(t.end, end))], later):
             pieces.append((t, b.start, b.end))
+    checks = _correction_checks(entries, pieces, raw, excluded, start, end)
     computed = tidy(subtract(raw, [(t.start, t.end) for t in entries + excluded]))
     rows = [
         {
@@ -346,6 +349,14 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
                     rows, mode = old, how
                     break
     rows.sort(key=lambda r: r["start"])
+    noted: set[int] = set()
+    for r in rows:  # say it once per correction, on its first row
+        c = checks.get(r.get("id")) if r["kind"] == "entry" else None
+        if c and r["id"] not in noted:
+            noted.add(r["id"])
+            over = c["billed"] - c["worked"] >= step and c["worked"] > 0
+            r["worked_inside"] = c["worked"] if over else None
+            r["skips"] = c["skips"]
     mine_events = [e for e in events if e.project_id in ids]
     for r in rows:
         # Computed time takes its ticket from the branch that was checked out, which may not be
@@ -393,6 +404,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         "proposals": proposals,
         "possible": possible,
         "excluded": excluded,
+        "corrections": checks,
         "imported": sum(1 for e in events if e.source == "import" and e.project_id in ids),
         "tracker": _tracker(db, client),
         "entered": entered_status(db, client, d, rows)
@@ -408,6 +420,70 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     else:
         result["not_billed"] = []
     return result
+
+
+def _overlap(a: datetime, b: datetime, c: datetime, d: datetime) -> float:
+    return max((min(b, d) - max(a, c)).total_seconds() / 60, 0.0)
+
+
+def _correction_checks(entries, pieces, raw, excluded, start, end) -> dict[int, dict]:
+    """For each correction (a hand entry, not a copy of the tracker): the minutes it bills, the
+    minutes worked inside them by the computed record, and the not-billable stretches it leaves
+    out. A correction that bills well over what was worked is worth saying so (#75)."""
+    out: dict[int, dict] = {}
+    for t in entries:
+        if t.exact:
+            continue
+        mine = [(a, b) for e, a, b in pieces if e is t]
+        a0, b0 = max(t.start, start), min(t.end, end)
+        out[t.id] = {
+            "billed": sum((b - a).total_seconds() / 60 for a, b in mine),
+            "worked": sum(_overlap(a, b, k.start, k.end) for a, b in mine for k in raw),
+            "skips": [
+                (max(x.start, a0), min(x.end, b0))
+                for x in sorted(excluded, key=lambda x: x.start)
+                if x.start < b0 and a0 < x.end
+            ],
+        }
+    return out
+
+
+def correction_check(db: Session, entry: TimeEntry) -> dict:
+    """What a correction just entered does to its day: `worked_inside` (minutes worked inside it
+    when it bills a step or more over them, else None) and `skips` (not-billable stretches it
+    leaves out). For the message shown when it's saved."""
+    db.flush()
+    d = entry.start.astimezone(_tz()).date()
+    v = day_own(db, entry.project.client, d)
+    c = v["corrections"].get(entry.id)
+    if c is None:
+        return {"worked_inside": None, "skips": [], "billed": 0.0}
+    over = c["worked"] > 0 and c["billed"] - c["worked"] >= v["round_minutes"]
+    return {
+        "worked_inside": c["worked"] if over else None,
+        "skips": c["skips"],
+        "billed": c["billed"],
+    }
+
+
+def correction_note(check: dict) -> str:
+    """The check as a sentence or two, empty when there's nothing to say."""
+    tz = _tz()
+
+    def hm(m: float) -> str:
+        return f"{int(m // 60)}h {int(m % 60):02d}m"
+
+    parts = []
+    if check["worked_inside"] is not None:
+        parts.append(
+            f"It bills {hm(check['billed'])}; {hm(check['worked_inside'])} was worked inside it."
+        )
+    if check["skips"]:
+        spans = ", ".join(
+            f"{a.astimezone(tz):%H:%M}-{b.astimezone(tz):%H:%M}" for a, b in check["skips"]
+        )
+        parts.append(f"It leaves out {spans}, marked not billable.")
+    return " ".join(parts)
 
 
 def _dismissed_key(d: date) -> str:
@@ -747,6 +823,7 @@ def _day_group(db: Session, d: date, clients: list[str], label: str) -> dict:
         "possible": [p for v in views for p in v["possible"]],
         "not_billed": [p for v in views for p in v["not_billed"]],
         "excluded": [x for v in views for x in v["excluded"]],
+        "corrections": {k: c for v in views for k, c in v["corrections"].items()},
         "imported": sum(v["imported"] for v in views),
         "tracker": None,
         "entered": None,
@@ -935,6 +1012,13 @@ def for_session(view: dict, titles: dict | None = None) -> dict:
                 ),
                 # Hand-entered rows can be removed with remove_time(id); computed ones can't.
                 "id": r.get("id"),
+                # A correction: minutes worked inside it, when it bills a step or more over them,
+                # and the not-billable stretches it leaves out (#75).
+                "worked_inside": round(r["worked_inside"]) if r.get("worked_inside") else None,
+                "skips_not_billable": [
+                    f"{a.astimezone(tz):%H:%M}-{b.astimezone(tz):%H:%M}"
+                    for a, b in r.get("skips") or []
+                ],
                 # "branch": the ticket is the checked-out branch's; check it against what the
                 # work was. "entered": a person or session gave it.
                 "ticket_from": r.get("ticket_from", "branch" if not r.get("id") else "entered"),
