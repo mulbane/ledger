@@ -25,6 +25,12 @@ all it does. A correction that cuts a computed stretch short leaves no crumbs: i
 of it is shorter than half a rounding step (say 4 minutes), it joins the correction, rather
 than standing on the old ticket where rounding could make it a whole step.
 
+The Correct button fills in the times a row was worked, not the whole steps it's billed on, so
+moving a row to another ticket moves exactly its minutes and the day's total stays put
+(sessions do the same with the `worked` times `time_day` gives). When a correction raises the
+day's rounded total by more than the minutes it added, it says so when it's saved and on its
+row ("raised the day's total 0h 15m through rounding").
+
 ## Possible time, and time without a ticket
 
 So quick questions with long gaps between them (you're reading, testing or reviewing

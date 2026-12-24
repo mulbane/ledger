@@ -21,6 +21,7 @@ from .models import ActivityEvent, EnteredDay, Meta, Project, TimeEntry
 from .rules import (
     Block,
     branch_label,
+    day_steps,
     possible_time,
     round_day,
     subtract,
@@ -339,6 +340,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         )
 
     rows = rounded(mode, carry)
+    left = carry
     if client:
         # A day already entered stays as it was entered: a change of rounding (a new mode,
         # carrying leftovers) isn't a change of work.
@@ -347,7 +349,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
             for how, left in ((mode, 0.0), ("each", 0.0)):
                 old = rounded(how, left)
                 if was.rows_hash == rows_hash(old):
-                    rows, mode = old, how
+                    rows, mode, left = old, how, 0.0
                     break
     rows.sort(key=lambda r: r["start"])
     noted: set[int] = set()
@@ -358,6 +360,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
             over = c["billed"] - c["worked"] >= step and c["worked"] > 0
             r["worked_inside"] = c["worked"] if over else None
             r["skips"] = c["skips"]
+            r["raised_total"] = _raised(exact_rows, c, step, mode, left)
     mine_events = [e for e in events if e.project_id in ids]
     for r in rows:
         # Computed time takes its ticket from the branch that was checked out, which may not be
@@ -484,6 +487,19 @@ def _correction_checks(entries, pieces, raw, excluded, start, end) -> dict[int, 
     return out
 
 
+def _raised(exact_rows, c: dict, step: int, mode: str, carry: float) -> float | None:
+    """How far a correction raised the day's rounded total, when that's more than the minutes
+    it added (what it bills over what was worked inside it): the rest came from rounding (#77).
+    None otherwise, and for mode "each", which doesn't round the day's total."""
+    added = c["billed"] - c["worked"]
+    if mode == "each" or added <= 0:
+        return None
+    total = sum(r["minutes"] for r in exact_rows if not r.get("exact"))
+    before = day_steps(total - added, step, mode, carry)
+    raised = (day_steps(total, step, mode, carry) - before) * step
+    return raised if raised - added >= 1 else None
+
+
 def correction_check(db: Session, entry: TimeEntry) -> dict:
     """What a correction just entered does to its day: `worked_inside` (minutes worked inside it
     when it bills a step or more over them, else None) and `skips` (not-billable stretches it
@@ -493,12 +509,15 @@ def correction_check(db: Session, entry: TimeEntry) -> dict:
     v = day_own(db, entry.project.client, d)
     c = v["corrections"].get(entry.id)
     if c is None:
-        return {"worked_inside": None, "skips": [], "billed": 0.0}
+        return {"worked_inside": None, "skips": [], "billed": 0.0, "raised_total": None}
     over = c["worked"] > 0 and c["billed"] - c["worked"] >= v["round_minutes"]
+    row = next((r for r in v["rows"] if r.get("id") == entry.id and "raised_total" in r), {})
     return {
         "worked_inside": c["worked"] if over else None,
         "skips": c["skips"],
         "billed": c["billed"],
+        "added": c["billed"] - c["worked"],
+        "raised_total": row.get("raised_total"),
     }
 
 
@@ -513,6 +532,12 @@ def correction_note(check: dict) -> str:
     if check["worked_inside"] is not None:
         parts.append(
             f"It bills {hm(check['billed'])}; {hm(check['worked_inside'])} was worked inside it."
+        )
+    if check.get("raised_total"):
+        parts.append(
+            f"It raised the day's total by {hm(check['raised_total'])} through rounding, though"
+            f" it added {hm(max(check['added'], 0))}. To move time to another ticket, correct"
+            " the times it was worked, not its billed ones."
         )
     if check["skips"]:
         spans = ", ".join(

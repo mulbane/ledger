@@ -683,6 +683,8 @@ def build(*, trusted: bool = False) -> MCPServer:
         """The user's correction of computed time (ISO times with a timezone): replaces whatever
         was computed in that stretch, like the Correct button. Only when they ask for it. A
         not-billable stretch inside it stays not billable; pass on the answer's `note`, if any.
+        To move a row of time_day to another ticket, correct its `worked` times, not its billed
+        start and end: those sit on whole steps, so the minutes between would be left behind.
         `exact`: copied from the time tracker as it is there (a day entered before Ledger knew
         about it): its minutes are kept, not rounded, so Ledger matches the tracker."""
 

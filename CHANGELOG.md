@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.6
+
+- **Moving a row to another ticket keeps the day's total** (#77). The Correct button filled in
+  a row's billed times, which sit on whole steps, so the minutes worked past them stayed on the
+  old ticket and rounding could add a step: a 45-minute day became an hour with no work added.
+  It now fills in the times the row was worked. A correction that raises the day's rounded
+  total by more than the minutes it added says so when it's saved and on its row.
+
 ## 0.4.5
 
 - **Moving time leaves no crumbs on the old ticket** (#76). A correction over most of a

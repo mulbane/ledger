@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -1299,3 +1300,48 @@ def test_a_copy_of_the_tracker_takes_no_leftover(s):
         v = timetrack.day(db, "Acme Robotics", d)
         exact = next(r for r in v["rows"] if r.get("exact"))
         assert exact["minutes"] == 50
+
+
+def test_correct_moves_the_minutes_worked_so_the_total_stays(s, board):
+    """#77: 9:05-9:55 worked on ACME-42 is billed 9:00-9:45. Correcting it with those billed
+    times left 9:45-9:55 behind and raised the day from 45 minutes to 60 with nothing added."""
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date() - timedelta(days=1)
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        _worked(db, t0, 5, 55, every=10)
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert [(r["tracker_id"], r["minutes"]) for r in v["rows"]] == [("ACME-42", 45)]
+    page = board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
+    assert 'data-start="09:05" data-end="09:55"' in page, "Correct fills the times worked"
+    form = {"client": "Acme Robotics", "project": "billing-api", "tracker_id": "ACME-57"}
+    r = board.post(
+        f"/time/{d.isoformat()}/entries", data={**form, "start": "09:05", "end": "09:55"}
+    )
+    assert "raised the day" not in r.text
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert [(r["tracker_id"], r["minutes"]) for r in v["rows"]] == [("ACME-57", 45)]
+
+
+def test_a_correction_says_when_rounding_raised_the_total(s, board):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date() - timedelta(days=1)
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        _worked(db, t0, 5, 55, every=10)
+    form = {"client": "Acme Robotics", "project": "billing-api", "tracker_id": "ACME-57"}
+    r = board.post(
+        f"/time/{d.isoformat()}/entries", data={**form, "start": "09:00", "end": "09:45"}
+    )
+    text = html.unescape(r.text)
+    assert "raised the day's total by 0h 15m through rounding, though it added 0h 05m" in text
+    assert "raised the day's total 0h 15m through rounding" in text, "and on the row"
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["minutes"] == 60 and v["exact_minutes"] == 55

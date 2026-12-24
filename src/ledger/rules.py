@@ -343,6 +343,13 @@ ROUND_MODES = ("nearest", "up", "down", "each")
 ROUND_STEPS = (1, 2, 3, 5, 6, 10, 12, 15, 20, 30, 60)
 
 
+def day_steps(minutes: float, step: int = QUARTER, mode: str = "nearest", carry: float = 0) -> int:
+    """How many whole steps a day's `minutes` round to, in a mode that rounds the day's total
+    ("nearest", "up", "down"), with `carry` minutes from earlier days."""
+    how = {"up": math.ceil, "down": math.floor}.get(mode, lambda x: math.floor(x + 0.5))
+    return max(0, how(round((minutes + carry) / step, 6)))
+
+
 def round_day(
     rows: list[dict],
     step: int = QUARTER,
@@ -378,11 +385,7 @@ def round_day(
         keep_minutes=True,
     )
     worked = [r["minutes"] / step for r in joined]
-    total = sum(worked)
-    target = {"up": math.ceil, "down": math.floor}.get(mode, lambda x: math.floor(x + 0.5))(
-        round(total + carry / step, 6)
-    )
-    target = max(0, target) if joined else 0
+    target = day_steps(sum(r["minutes"] for r in joined), step, mode, carry) if joined else 0
     steps = [int(w) for w in worked]
     order = sorted(range(len(joined)), key=lambda i: (-(worked[i] - steps[i]), i))
     for i in order[: max(0, target - sum(steps))]:
