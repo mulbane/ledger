@@ -21,7 +21,9 @@ stretch if it was work after all); only a day copied from the tracker keeps its 
 earlier one. When a correction bills a rounding step or more over what was worked inside it,
 the Time page and `correct_time` say so ("It bills 3h 00m; 1h 40m was worked inside it"), and
 they name any not-billable stretch it leaves out. It still bills what you entered: saying so is
-all it does.
+all it does. A correction that cuts a computed stretch short leaves no crumbs: if what's left
+of it is shorter than half a rounding step (say 4 minutes), it joins the correction, rather
+than standing on the old ticket where rounding could make it a whole step.
 
 ## Possible time, and time without a ticket
 

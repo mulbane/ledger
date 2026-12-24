@@ -357,6 +357,39 @@ def test_questions_titles_todo_and_dropped_decisions(board, stranger):
         assert work.unposted(db, [pid]) == []
 
 
+def test_two_pages_at_once_past_the_cutoff_both_show_the_saved_notes(s):
+    """Two requests past the cutoff both find no notes and both save the draft. The second
+    must still show the notes, not fail: on SQLite its write fails as "database is locked"
+    (its snapshot is older than the first's write), elsewhere as a duplicate whose re-read may
+    not see the first's row (MariaDB reads from the transaction's snapshot)."""
+    tz = _tz(s)
+    today = datetime.now(tz).date()
+    friday = today - timedelta(days=(today.weekday() - 4) % 7 or 7)
+    monday = friday + timedelta(days=3)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+    with session() as db:
+        work.record(
+            db,
+            "billing-api",
+            tracker_id="ABC-1",
+            state="done",
+            source="x",
+            title="Webhook retries",
+            at=friday.isoformat(),
+        )
+    after = datetime.combine(monday, datetime.min.time(), tzinfo=tz).replace(hour=10, minute=31)
+    with session() as first:
+        assert first.query(StandupNote).count() == 0  # this request's view of the database
+        with session() as second:
+            assert work.todays_notes(second, "acme robotics", now=after)["state"] == "frozen"
+        t = work.todays_notes(first, "acme robotics", now=after)
+        assert t["state"] in ("saved", "frozen")
+        assert t["notes"].yesterday.startswith("**Webhook retries")
+    with session() as db:
+        assert db.query(StandupNote).count() == 1
+
+
 def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
     tz = _tz(s)
     today = datetime.now(tz).date()

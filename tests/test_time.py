@@ -1212,3 +1212,90 @@ def test_correct_time_tells_the_session_what_it_left_out(s, board):
     assert out["note"] == "It leaves out 09:30-10:00, marked not billable."
     with session() as db:
         assert timetrack.day(db, "Acme Robotics", d)["minutes"] == 90
+
+
+def _worked(db, t0, start_min, end_min, branch="acme-42-retries", every=8):
+    """Prompts and replies from start_min to end_min after t0: one computed stretch."""
+    m = start_min
+    while m < end_min:
+        for kind, at in (("prompt", m), ("stop", min(m + every, end_min))):
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch=branch,
+                session_id="s1",
+                event=kind,
+                at=t0 + timedelta(minutes=at),
+            )
+        m += every
+
+
+def test_a_few_minutes_left_by_a_correction_join_it_instead_of_rounding_up(s):
+    """#76: 9:00-9:56 on ACME-42, the first 50 minutes moved to ACME-57. The 6 minutes left
+    used to stand alone and take the day's spare step: 15 minutes billed to ACME-42."""
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        _worked(db, t0, 0, 56)
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert [(r["tracker_id"], r["minutes"]) for r in v["rows"]] == [("ACME-42", 60)]
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=50), "ACME-57")
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert [(r["tracker_id"], r["minutes"]) for r in v["rows"]] == [("ACME-57", 60)]
+        assert v["exact_minutes"] == 56
+
+
+def test_a_longer_leftover_stays_on_its_ticket(s):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        _worked(db, t0, 0, 60)
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(minutes=30), "ACME-57")
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert sorted((r["tracker_id"], r["minutes"]) for r in v["rows"]) == [
+            ("ACME-42", 30),
+            ("ACME-57", 30),
+        ]
+
+
+def test_short_work_next_to_a_meeting_it_wasnt_cut_from_stays_its_own(s):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        _worked(db, t0, -5, 0)  # a quick question just before the meeting
+        timetrack.add_entry(db, "billing-api", t0, t0 + timedelta(hours=1), note="planning")
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["exact_minutes"] == 65
+        assert all(r["note"] == "planning" for r in v["rows"] if r["kind"] == "entry")
+        entry = next(r for r in v["rows"] if r["kind"] == "entry")
+        assert entry["worked_start"] == t0, "the meeting didn't take the question's minutes"
+
+
+def test_a_copy_of_the_tracker_takes_no_leftover(s):
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        _worked(db, t0, 0, 56)
+        timetrack.add_entry(
+            db, "billing-api", t0, t0 + timedelta(minutes=50), "ACME-57", exact=True
+        )
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        exact = next(r for r in v["rows"] if r.get("exact"))
+        assert exact["minutes"] == 50

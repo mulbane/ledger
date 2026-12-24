@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from .config import settings
@@ -1061,15 +1061,22 @@ def todays_notes(db: Session, client: str, now: datetime | None = None) -> dict:
             wins=d["wins"],
             details=d.get("details") or "",
             saved_by=f"ledger (draft at {at:%H:%M})",
+            saved_at=datetime.now(UTC),
         )
         try:
-            with db.begin_nested():  # two reads at the cutoff: the second finds the first's
+            with db.begin_nested():
                 db.add(n)
-        except IntegrityError:
+        except (IntegrityError, OperationalError) as e:
+            # Two requests at once past the cutoff: the other saved the same draft first. Its
+            # row may not be visible here (MariaDB reads from this transaction's snapshot), and
+            # on SQLite this write fails as "database is locked" (its snapshot is older than
+            # that write). Either way the notes are what this request was saving.
+            if isinstance(e, OperationalError) and "locked" not in str(e.orig):
+                raise
             again = db.scalar(
                 select(StandupNote).where(StandupNote.client == name, StandupNote.day == today)
             )
-            return {"state": "saved", "notes": again}
+            return {"state": "saved", "notes": again or n}
         return {"state": "frozen", "notes": n}
     return {
         "state": "draft",

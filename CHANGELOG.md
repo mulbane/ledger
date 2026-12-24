@@ -4,6 +4,17 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.5
+
+- **Moving time leaves no crumbs on the old ticket** (#76). A correction over most of a
+  computed stretch left the rest on the old ticket, and a few minutes there could take the
+  day's spare rounding step: 15 minutes billed to a ticket nobody worked on. What's left, when
+  it's shorter than half a rounding step, now joins the correction.
+- **Two pages at once at standup time no longer fail on SQLite or MariaDB** (#82). Past the
+  cutoff, the first page to show today's notes saves the draft. Two at once both tried: on
+  SQLite the second failed with "database is locked", and on MariaDB it found no notes. The
+  second now shows the notes it was saving. Postgres wasn't affected.
+
 ## 0.4.4
 
 - **A correction never bills over a not-billable stretch** (#75). A stretch marked not billable

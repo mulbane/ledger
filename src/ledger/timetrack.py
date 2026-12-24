@@ -278,8 +278,13 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         ]
         for b in subtract([Block(None, max(t.start, start), min(t.end, end))], later):
             pieces.append((t, b.start, b.end))
-    checks = _correction_checks(entries, pieces, raw, excluded, start, end)
+    # What's shown, totalled and entered into a time tracker is in whole steps (quarter hours).
+    rounding = _tracker(db, client) if client else {}
+    step = rounding.get("round_minutes") or s.round_minutes
+    mode = rounding.get("round_mode") or s.round_mode
     computed = tidy(subtract(raw, [(t.start, t.end) for t in entries + excluded]))
+    computed, pieces = _fold_leftovers(computed, pieces, raw, step / 2)
+    checks = _correction_checks(entries, pieces, raw, excluded, start, end)
     rows = [
         {
             "kind": "computed",
@@ -310,10 +315,6 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         for t, a, b in pieces
     ]
     exact = sum(r["minutes"] for r in rows)
-    # What's shown, totalled and entered into a time tracker is in whole steps (quarter hours).
-    rounding = _tracker(db, client) if client else {}
-    step = rounding.get("round_minutes") or s.round_minutes
-    mode = rounding.get("round_mode") or s.round_mode
     if client and db.scalar(
         select(EnteredDay.from_tracker).where(EnteredDay.client == client, EnteredDay.day == d)
     ):
@@ -420,6 +421,41 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     else:
         result["not_billed"] = []
     return result
+
+
+#: How close a leftover must be to the correction that cut it to count as touching it.
+TOUCH = timedelta(minutes=1)
+
+
+def _fold_leftovers(computed, pieces, raw, under: float):
+    """A correction that cuts a computed stretch can leave a few minutes of it on the old
+    ticket, which rounding could then bill as a whole step. Such a leftover, shorter than
+    `under` minutes (half a step), joins the correction that cut it (#76). A copy of the tracker
+    (`exact`) keeps its own minutes, so it takes nothing."""
+    pieces = list(pieces)
+    kept = []
+    for c in computed:
+        home = None
+        if c.minutes < under:
+            for i, (t, a, b) in enumerate(pieces):
+                touches = abs(c.end - a) <= TOUCH or abs(c.start - b) <= TOUCH
+                cut = any(
+                    k.key == c.key
+                    and k.start <= c.start
+                    and c.end <= k.end
+                    and k.start < b
+                    and a < k.end
+                    for k in raw
+                )
+                if not t.exact and touches and cut:
+                    home = i
+                    break
+        if home is None:
+            kept.append(c)
+        else:
+            t, a, b = pieces[home]
+            pieces[home] = (t, min(a, c.start), max(b, c.end))
+    return kept, pieces
 
 
 def _overlap(a: datetime, b: datetime, c: datetime, d: datetime) -> float:
