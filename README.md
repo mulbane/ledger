@@ -65,7 +65,8 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
 - **Decisions and questions** to post to your tracker or take into your next conversation, kept
   until you're done with them.
 - **Standups** short enough to say out loud, ready on Today before the meeting: daily, weekly or
-  every other week, per client. See [standups](docs/standups.md).
+  every other week, per client. Notes are grouped by where work stands, and blockers come in
+  full: who it waits on, since when, what unblocks it and the ask. See [standups](docs/standups.md).
 - **An update when a session wraps up**, ready to paste into a chat: what that session did, what it
   changed on production, what's ready but not applied, and what's waiting. See
   [session updates](docs/session-updates.md).
@@ -109,7 +110,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.8`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.9`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More

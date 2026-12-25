@@ -74,6 +74,9 @@ class Handoff(Base):
     update_line: Mapped[str | None] = mapped_column(Text)
     # With "merged into parent": the ticket whose branch this one was merged into.
     parent: Mapped[str | None] = mapped_column(String(20))
+    # While blocked: what it waits on, as JSON: {"waiting_on": a role, "since": ISO time, and,
+    # if the instance allows "blockers", "unblocks_when", "meanwhile", "ask"}.
+    blocker: Mapped[str | None] = mapped_column(Text)
     next_line: Mapped[str | None] = mapped_column(String(200))
     # The coding session that recorded it, when known (its tool's own id, as in activity).
     session_id: Mapped[str | None] = mapped_column(String(100))

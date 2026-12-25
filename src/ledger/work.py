@@ -7,6 +7,7 @@ Every free-text field passes `service.check_text`.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -40,7 +41,9 @@ REFUSED = ("decisions", "follow_up", "follow_up_on", "settles", "ref")
 STATE_ORDER = {
     "approved": 0,
     "blocked": 1,
+    "needs re-approval": 2,
     "in review": 2,
+    "waiting on PR": 2,
     "in progress": 3,
     "started": 4,
     "merged into parent": 5,
@@ -65,6 +68,11 @@ def record(
     update: str = "",
     parent: str = "",
     session_id: str = "",
+    waiting_on: str = "",
+    since: str | datetime | None = None,
+    unblocks_when: str = "",
+    meanwhile: str = "",
+    ask: str = "",
     **prose,
 ) -> Handoff:
     """A handoff: which ticket, where it stands, and the next step.
@@ -75,7 +83,11 @@ def record(
     `session_id`: the session recording it (see `sessions.resolve`).
 
     `at`: when the state change really happened, to backfill earlier work from the tracker. Not
-    in the future, at most `backfill_days` back, and marked as a backfill."""
+    in the future, at most `backfill_days` back, and marked as a backfill.
+
+    A blocked ticket (#73): `waiting_on` (a role, never a name: "the platform lead") and `since`
+    (when it started waiting; default, when it was first recorded blocked) are always kept;
+    `unblocks_when`, `meanwhile` and `ask` are prose, kept only if "blockers" is allowed."""
     unknown = sorted(set(prose) - set(PROSE) - set(REFUSED))
     if unknown:
         raise WriteRefused(f"Unknown field(s): {', '.join(unknown)}.")
@@ -108,6 +120,7 @@ def record(
         if not settings().free_text("updates"):
             raise WriteRefused("This instance doesn't keep updates: send the state and next step.")
         check_text("update", update, limit=settings().update_max)
+    blocker = _blocker(st, waiting_on, since, unblocks_when, meanwhile, ask)
     notes = {k: (prose.get(k) or "").strip() or None for k in PROSE}
     for k, v in notes.items():
         if v:
@@ -129,6 +142,7 @@ def record(
         next_line=next_step or None,
         parent=parent_tid,
         session_id=sid,
+        blocker=json.dumps(blocker) if blocker else None,
     )
     if when:
         h.created_at = when
@@ -140,6 +154,105 @@ def record(
         p.next_step, p.next_step_set_at = next_step, datetime.now(UTC)
     log(db, source, "handoff", p.name, f"{tid} {st}")
     return h
+
+
+#: Groups of standup notes by where work stands (#73), in the order they're read out.
+STANDS = (
+    "merged",
+    "in_review",
+    "needs_reapproval",
+    "waiting_on_pr",
+    "blocked",
+    "in_progress",
+)
+STAND_OF = {
+    "in review": "in_review",
+    "needs re-approval": "needs_reapproval",
+    "waiting on PR": "waiting_on_pr",
+    "blocked": "blocked",
+    "in progress": "in_progress",
+    "started": "in_progress",
+    "approved": "in_progress",
+}
+STAND_TITLES = {
+    "merged": "Merged",
+    "in_review": "Waiting on review",
+    "needs_reapproval": "Waiting on re-approval",
+    "waiting_on_pr": "Waiting on another PR",
+    "blocked": "Blocked",
+    "in_progress": "In progress",
+}
+
+
+def spoken_time(t: datetime) -> str:
+    """A time as read out at standup, in the board's time zone: "Tue 3:40 PM"."""
+    t = t.astimezone(_tz())
+    return f"{t:%a} {t.hour % 12 or 12}:{t:%M} {'AM' if t.hour < 12 else 'PM'}"
+
+
+#: What a blocker may say beyond who it waits on and since when: prose, kept only if the
+#: instance allows "blockers".
+BLOCKER_PROSE = ("unblocks_when", "meanwhile", "ask")
+
+
+def _blocker(state, waiting_on, since, unblocks_when, meanwhile, ask) -> dict:
+    prose = {
+        "unblocks_when": " ".join((unblocks_when or "").split()),
+        "meanwhile": " ".join((meanwhile or "").split()),
+        "ask": " ".join((ask or "").split()),
+    }
+    role = " ".join((waiting_on or "").split())
+    if not (role or since or any(prose.values())):
+        return {}
+    if state != "blocked":
+        raise WriteRefused('waiting_on, since, unblocks_when, meanwhile and ask go with "blocked".')
+    out: dict = {}
+    if role:
+        check_text("waiting_on", role, limit=80)
+        out["waiting_on"] = role
+    if since:
+        try:
+            t = since if isinstance(since, datetime) else datetime.fromisoformat(str(since))
+        except ValueError:
+            raise WriteRefused("since: an ISO time, e.g. 2026-03-03T15:40-05:00.") from None
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=_tz())
+        if t > datetime.now(UTC) + timedelta(minutes=5):
+            raise WriteRefused("since can't be in the future.")
+        out["since"] = t.astimezone(UTC).isoformat()
+    sent = [k for k, v in prose.items() if v]
+    if sent and not settings().free_text("blockers"):
+        raise WriteRefused(
+            f"This instance keeps references only: {', '.join(sent)} can't be recorded (add "
+            "'blockers' to free_text_allowed to allow it). waiting_on and since are kept."
+        )
+    for k in sent:
+        check_text(k, prose[k], limit=settings().standup_part_max)
+        out[k] = prose[k]
+    return out
+
+
+def blocker(db: Session, project_id: int, tracker_id: str) -> dict | None:
+    """What a blocked ticket waits on, from the handoffs of its current blocked run: each field
+    as last given, and since when (as given, else when it was first recorded blocked). None if
+    it isn't blocked."""
+    rows = db.scalars(
+        select(Handoff)
+        .where(Handoff.project_id == project_id, Handoff.tracker_id == tracker_id)
+        .order_by(Handoff.created_at.desc(), Handoff.id.desc())
+    ).all()
+    run = []
+    for h in rows:
+        if h.state != "blocked":
+            break
+        run.append(h)
+    if not run:
+        return None
+    out: dict = {"since": run[-1].created_at.astimezone(UTC).isoformat()}
+    for h in reversed(run):
+        out.update(json.loads(h.blocker) if h.blocker else {})
+    out["since"] = datetime.fromisoformat(out["since"])
+    return out
 
 
 def _close_children(
@@ -327,6 +440,7 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
             "moved": [],
             "now": [],
             "blocked": [],
+            "where_things_stand": {k: [] for k in STANDS},
             "next_steps": {p.name: p.next_step for p in mine if p.next_step},
         }
     names = {p.id: p.name for p in mine}
@@ -390,7 +504,29 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
                 "update": line.get("update"),
                 "next": line.get("next"),
             }
+            if i["state"] == "blocked":
+                b = blocker(db, p.id, i["tracker_id"]) or {}
+                if b.get("since"):
+                    b["since"] = spoken_time(b["since"])
+                entry["blocker"] = b
             (blocked if i["state"] == "blocked" else now).append(entry)
+    # Where work stands, for notes grouped by status (#73): what merged over the span, what
+    # waits on a first review, on re-approval, on another PR, what's blocked, what's under way.
+    stands: dict[str, list] = {k: [] for k in STANDS}
+    for m in real:
+        if m["to"] in ("done", MERGED_INTO_PARENT):
+            line = lines.get((next(p.id for p in mine if p.name == m["project"]), m["tracker_id"]))
+            stands["merged"].append(
+                {
+                    "tracker_id": m["tracker_id"],
+                    "project": m["project"],
+                    "update": m.get("update") or (line or {}).get("update"),
+                }
+            )
+    for e in now + blocked:
+        group = STAND_OF.get(e["state"])
+        if group:
+            stands[group].append({k: v for k, v in e.items() if k != "state"})
     return {
         "client": mine[0].client,
         "day": day.isoformat(),
@@ -411,14 +547,20 @@ def standup(db: Session, client: str, today: date | None = None) -> dict:
         "ready_not_applied": sessions.ready(db, ids),
         "now": now,
         "blocked": blocked,
+        "where_things_stand": stands,
         "next_steps": {p.name: p.next_step for p in mine if p.next_step},
         "how_to_write_it": (
             "Start Yesterday from previous_notes' Today, and build on session_updates, which the "
             "user approved. Look up each ticket's title and what "
             "changed in the tracker with your own tools, and write Yesterday / Today / Blockers, "
             "plus Wins (the positives to lead with, from wins_this_week) and Details (short facts "
-            "to answer likely questions). Show it to the user; once they approve it, save it with "
-            "save_standup."
+            "to answer likely questions). In Details, group work by where_things_stand (Merged, "
+            "Waiting on review, Waiting on re-approval, Waiting on another PR, Blocked, In "
+            "progress), each item its title, ticket and one sentence on what it does for people, "
+            "not how it's built. In Blockers, give each blocked ticket in full: what's blocked "
+            "and why, who it waits on (a role) and since when, what unblocks it, what's happening "
+            "meanwhile, and the ask, from its blocker. Show it to the user; once they approve it, "
+            "save it with save_standup."
         ),
     }
 
@@ -748,6 +890,8 @@ SPOKEN = {
     "in progress": "in progress",
     "started": "started",
     "blocked": "blocked",
+    "needs re-approval": "back for re-approval",
+    "waiting on PR": "waiting on another PR",
     "todo": "back on the to-do list",
 }
 
@@ -797,7 +941,8 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
 
     def sentence(text: str | None) -> str:
         t = first_clause(text or "").strip().rstrip(".")
-        return (t[:1].upper() + t[1:] + ".") if t else ""
+        end = "" if t.endswith(("?", "!")) else "."
+        return (t[:1].upper() + t[1:] + end) if t else ""
 
     def lower(text: str) -> str:
         return text[:1].lower() + text[1:] if text[:2] != text[:2].upper() else text
@@ -918,10 +1063,33 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
             if not why:
                 nxt = info(*k).get("next")
                 why = f"Blocked; next: {lower(sentence(nxt))}" if nxt else "Blocked."
-            blockers.append(f"**{title(*k)}.** {why}")
+            b = blocker(db, pid[t["project"]], t["tracker_id"]) or {}
+            said = [why]
+            if b.get("waiting_on"):
+                said.append(f"Waiting on {b['waiting_on']} since {spoken_time(b['since'])}.")
+            elif b.get("since"):
+                if said == ["Blocked."]:
+                    said = []
+                said.append(f"Blocked since {spoken_time(b['since'])}.")
+            if b.get("unblocks_when"):
+                said.append(f"Unblocks when {lower(sentence(b['unblocks_when']))}")
+            if b.get("meanwhile"):
+                said.append(f"Meanwhile {lower(sentence(b['meanwhile']))}")
+            if b.get("ask"):
+                said.append(f"Ask: {sentence(b['ask'])}")
+            name = title(*k)
+            name = name if name == k[1] else f"{name} ({k[1]})"
+            blockers.append(f"**Blocked: {name}.** " + " ".join(said))
 
-    # Notes for questions: every ticket that came up, then the time split and what's open.
+    # Notes for questions, grouped by where work stands (#73): each ticket once, under its group,
+    # then the time split and what's open.
     notes = []
+    group_of = {}
+    for g, items in facts.get("where_things_stand", {}).items():
+        for it in items:
+            group_of.setdefault((it["project"], it["tracker_id"]), g)
+    grouped: dict[str, list] = {g: [] for g in STANDS}
+    rest: list = []
     seen = set()
     order = (
         [k for k, _ in ranked if k[1]]
@@ -956,7 +1124,17 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
             said.append(cap(clause(li["update"])) + ".")
         if li.get("next"):
             said.append(f"Next: {lower(clause(li['next']))}.")
-        notes.append(" ".join([f"{k[1]} {title(*k)}: {', '.join(head)}.", *said]))
+        line = " ".join([f"{k[1]} {title(*k)}: {', '.join(head)}.", *said])
+        (grouped[group_of[k]] if k in group_of else rest).append(line)
+    for g in STANDS:
+        if grouped[g]:
+            notes.append(f"{STAND_TITLES[g]}:")
+            notes += [f"- {x}" for x in grouped[g]]
+    if rest and any(grouped.values()):
+        notes.append("Also:")
+        notes += [f"- {x}" for x in rest]
+    else:
+        notes += rest
     if ranked:
         total = sum(m for _, m in ranked)
         split = ", ".join(f"{title(*k) if k[1] else k[0]} {about(m)}" for k, m in ranked[:4])

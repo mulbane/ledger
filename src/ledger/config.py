@@ -73,6 +73,8 @@ class Settings(BaseSettings):
         "in progress",
         "blocked",
         "in review",
+        "needs re-approval",
+        "waiting on PR",
         "approved",
         "merged into parent",
         "done",

@@ -4,6 +4,16 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.9
+
+- **Standup notes grouped by where work stands, with blockers in full** (#73). The notes for
+  questions group tickets as Merged, Waiting on review, Waiting on re-approval, Waiting on
+  another PR, Blocked and In progress. Two new states say what a pull request waits on:
+  `needs re-approval` and `waiting on PR`. A blocked ticket can say who it waits on (a role)
+  and since when, always kept, and what unblocks it, what's happening meanwhile and the ask,
+  kept if `free_text_allowed` includes `blockers`; the standup gives each blocker in full.
+  Adds a column to handoffs (runs on start).
+
 ## 0.4.8
 
 - **Tickets named in prompts** (#78). A long session on one branch put all its time on the

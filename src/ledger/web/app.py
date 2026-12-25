@@ -452,6 +452,8 @@ def home(request: Request, day: str | None = None):
             order = [
                 ("approved", "Approved: merge it, or ask a session to with your OK"),
                 ("in review", "Follow up on the review"),
+                ("needs re-approval", "Ask for a re-approval"),
+                ("waiting on PR", "Goes up once the other PR merges"),
                 ("blocked", "Chase what's blocking it"),
                 ("in progress", "Carry on"),
                 ("started", "Carry on"),

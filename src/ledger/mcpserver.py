@@ -172,9 +172,26 @@ def build(*, trusted: bool = False) -> MCPServer:
         remaining: str = "",
         parent: str = "",
         session: str = "",
+        waiting_on: str = "",
+        since: str = "",
+        unblocks_when: str = "",
+        meanwhile: str = "",
+        ask: str = "",
     ) -> str:
         """Where a ticket stands: `tracker_id` (ABC-123), `state` (todo, started, in progress,
-        blocked, in review, approved, merged into parent, done), `update` and `next_step`.
+        blocked, in review, needs re-approval, waiting on PR, approved, merged into parent,
+        done), `update` and `next_step`.
+
+        `in review`: waiting on a first review. `needs re-approval`: it was approved, changed
+        since, and needs approving again. `waiting on PR`: it goes up as soon as another PR
+        merges (say which in `update`).
+
+        `blocked`: `update` says what's blocked and why, in a sentence or two. Add `waiting_on`
+        (a role, never a name: "the platform lead") and `since` (ISO time it started waiting;
+        default, when first recorded blocked). If this instance allows "blockers", also
+        `unblocks_when` (exactly what unblocks it), `meanwhile` (what's happening meanwhile) and
+        `ask` (what to ask for at standup, if anything). They stay with the ticket while it's
+        blocked; standups show them in full.
 
         `approved`: its PR is approved and checks pass, ready to merge (Today suggests merging;
         merge only with the user's OK). `merged into parent` with `parent` (the ticket id): its PR
@@ -207,6 +224,11 @@ def build(*, trusted: bool = False) -> MCPServer:
                 done=done,
                 remaining=remaining,
                 session_id=session,
+                waiting_on=waiting_on,
+                since=since or None,
+                unblocks_when=unblocks_when,
+                meanwhile=meanwhile,
+                ask=ask,
             )
             db.flush()
             out = {"recorded": True, "project": h.project.name, "tracker_id": h.tracker_id}

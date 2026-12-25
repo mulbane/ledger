@@ -37,7 +37,7 @@
 
 # ---- tickets and text ---------------------------------------------------------------------
 # tracker_id_pattern = '^[A-Z][A-Z0-9]{1,9}-\d{1,6}$'
-# task_states = ["todo", "started", "in progress", "blocked", "in review", "done"]
+# task_states = ["todo", "started", "in progress", "blocked", "in review", "needs re-approval", "waiting on PR", "done"]
 # next_step_max = 140
 # update_max = 200                       # a handoff's one-sentence update
 # decision_max = 140
@@ -46,7 +46,8 @@
 # standup_part_max = 2000
 # references_only = true                 # handoffs carry a ticket, a state and a next step only
 # free_text_allowed = ["standup_notes", "decisions", "questions", "updates"]  # add "handoff_notes" to allow
-#                                          # done/remaining on handoffs while references_only is on
+#                                          # done/remaining on handoffs while references_only is on,
+#                                          # "blockers" to keep what unblocks a blocked ticket and the ask
 # backfill_days = 60                     # how far back handoffs and imported activity may go
 #
 # Extra patterns refused in any stored text, as label = regular expression:

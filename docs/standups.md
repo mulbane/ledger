@@ -14,10 +14,26 @@ Copy button. It says what the day was about overall rather than walking through 
 went to retry webhooks.** Failed deliveries now retry three times.") and names what else moved;
 **Today** is the main thing next; **Blockers** what waits on someone. **Notes for questions**,
 not spoken, has a line per ticket (where it stands, the time on it, the last update, what's
-next) and the time split, for when someone asks. At the
+next), grouped by where work stands (Merged, Waiting on review, Waiting on re-approval,
+Waiting on another PR, Blocked, In progress), and the time split, for when someone asks. At the
 client's meeting time (⚙ on the Standup card; `standup_cutoff`, 10:30, by default) the draft is
 saved as that day's notes, unless a session saved better ones first, and the notes say Ledger wrote
 them. Past notes are on the Standups page, and each new standup starts from the last one's Today.
+
+**Blockers in full.** A blocker is what comes up in standup, so each one says what's blocked
+and why, who it's waiting on (a role) and since when, what unblocks it, what's happening
+meanwhile, and the ask:
+
+> **Blocked: Billing export (ACME-57).** The export needs read access to the reporting
+> database. Waiting on the platform lead since Tue 3:40 PM. Unblocks when the read-only role
+> exists. Meanwhile the export runs against a copy. Ask: Can the role be created today?
+
+A session gives these on the handoff that records the ticket `blocked` (`waiting_on`, `since`,
+`unblocks_when`, `meanwhile`, `ask`), and they stay with the ticket while it's blocked. Who and
+since when are always kept; the rest is prose, kept only if `free_text_allowed` includes
+`blockers` (otherwise the session is told so, and the blocker says who and since when). Two
+states say what a pull request waits on: `needs re-approval` (approved, changed since) and
+`waiting on PR` (it goes up as soon as another one merges).
 
 **People, if you want them.** Notes, handoffs and questions name people by role ("the platform
 owner"), never by name. If you'd rather know who that is (and you won't always remember, months

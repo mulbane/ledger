@@ -58,10 +58,11 @@ def tracker_id(value: str | None, *, required: bool = True) -> str | None:
 
 
 def state(value: str) -> str:
-    s = (value or "").strip().lower()
-    if s not in settings().task_states:
-        raise WriteRefused(f"state must be one of: {', '.join(settings().task_states)}.")
-    return s
+    s = " ".join((value or "").split()).lower()
+    for known in settings().task_states:
+        if known.lower() == s:
+            return known  # as listed: "waiting on PR"
+    raise WriteRefused(f"state must be one of: {', '.join(settings().task_states)}.")
 
 
 def free_text(kind: str, what: str) -> None:

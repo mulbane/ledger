@@ -35,7 +35,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `writes_per_hour` | `30` | Cap on what sessions write per hour (handoffs, decisions, questions, standups). Your own clicks on the board and commands never count |
 | `events_per_hour` | `2000` | Cap on live activity events per hour |
 | `tracker_id_pattern` | `^[A-Z][A-Z0-9]{1,9}-\d{1,6}$` | What a ticket id looks like |
-| `task_states` | `todo, started, in progress, blocked, in review, approved, merged into parent, done` | Ticket states. `approved`: Today suggests merging. `merged into parent`: merged into another ticket's branch, done when that one is |
+| `task_states` | `todo, started, in progress, blocked, in review, needs re-approval, waiting on PR, approved, merged into parent, done` | Ticket states. `needs re-approval`: approved, changed since. `waiting on PR`: goes up once another PR merges. `approved`: Today suggests merging. `merged into parent`: merged into another ticket's branch, done when that one is |
 | `next_step_max` | `140` | Characters in a next step |
 | `update_max` | `200` | Characters in a handoff's update: one plain sentence saying what changed |
 | `decision_max` | `140` | Characters in a decision |
@@ -43,7 +43,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `title_max` | `80` | Characters in a ticket title |
 | `standup_part_max` | `2000` | Characters in each part of a standup |
 | `references_only` | `true` | Handoffs carry a ticket, a state and a next step, nothing else |
-| `free_text_allowed` | `standup_notes, decisions, questions, updates` | Free text allowed while `references_only` is on. `updates` is the one-sentence update on each handoff that standups are written from, and the changes sessions record; `standup_notes` covers end-of-session updates too; add `handoff_notes` to allow done/remaining on handoffs |
+| `free_text_allowed` | `standup_notes, decisions, questions, updates` | Free text allowed while `references_only` is on. `updates` is the one-sentence update on each handoff that standups are written from, and the changes sessions record; `standup_notes` covers end-of-session updates too; add `handoff_notes` to allow done/remaining on handoffs, and `blockers` to keep what unblocks a blocked ticket, what's happening meanwhile and the ask (who it waits on and since when are always kept) |
 | `sensitive_patterns` | *(none)* | Extra `label = regex` patterns refused in any stored text |
 | `backfill_days` | `60` | How far back handoffs and imported activity may go |
 | `round_carry` | `false` | Carry each day's rounding leftover to the next day of the week, so a week stays within one step. Per client on its tracker settings |

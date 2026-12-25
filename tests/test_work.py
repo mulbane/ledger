@@ -427,7 +427,7 @@ def test_the_draft_standup_is_saved_at_the_cutoff_on_standup_days(s):
         assert d["yesterday"].startswith("**Webhook retries: done.**"), d["yesterday"]
         assert "Invoice rounding" not in d["yesterday"], "a blocked ticket is under Blockers"
         assert d["today"] == "**ABC-2: keep going.**"
-        assert d["blockers"] == "**Invoice rounding.** Blocked."
+        assert d["blockers"].startswith("**Blocked: Invoice rounding (ABC-3).** Blocked since Fri ")
         assert "ABC-1 Webhook retries: done." in d["details"]
         assert "ABC-3 Invoice rounding: blocked." in d["details"]
         spoken = (d["yesterday"], d["today"], d["blockers"])
@@ -841,7 +841,10 @@ def test_the_draft_says_why_a_ticket_is_blocked_and_reads_cleanly(s):
     assert out["yesterday"].startswith(
         "**Most of yesterday went to enabling retries for webhooks.**"
     )
-    assert out["blockers"] == "**Invoice rounding.** Waiting on finance to choose the rule."
+    assert out["blockers"].startswith(
+        "**Blocked: Invoice rounding (ABC-2).** Waiting on finance to choose the rule. "
+        "Blocked since "
+    )
     assert "Blocked on: Waiting on finance to choose the rule." in out["details"]
     assert ".;" not in out["details"] and ".." not in out["details"], out["details"]
     line = (
@@ -849,3 +852,115 @@ def test_the_draft_says_why_a_ticket_is_blocked_and_reads_cleanly(s):
         "Retries work on staging. Next: open the PR."
     )
     assert line in out["details"], out["details"]
+
+
+def test_a_blocker_keeps_who_it_waits_on_and_prose_only_if_allowed(s, monkeypatch):
+    """#73: on a blocked ticket, who it waits on (a role) and since when are always kept; what
+    unblocks it, what happens meanwhile and the ask are prose, kept only if "blockers" is
+    allowed. They stay with the ticket while it's blocked."""
+    tz = _tz(s)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        with pytest.raises(service.WriteRefused, match="go with"):
+            work.record(
+                db, "billing-api", tracker_id="ABC-7", state="in progress", source="x",
+                waiting_on="the platform lead",
+            )  # fmt: skip
+        with pytest.raises(service.WriteRefused, match="add 'blockers'"):
+            work.record(
+                db, "billing-api", tracker_id="ABC-7", state="blocked", source="x",
+                waiting_on="the platform lead", ask="Can the role be created today?",
+            )  # fmt: skip
+        since = datetime.now(tz).replace(microsecond=0) - timedelta(hours=3)
+        work.record(
+            db, "billing-api", tracker_id="ABC-7", state="blocked", source="x",
+            update="The export needs read access to the reporting database",
+            waiting_on="the platform lead", since=since.isoformat(),
+        )  # fmt: skip
+        p = service.projects(db)[0]
+        b = work.blocker(db, p.id, "ABC-7")
+        assert b == {"waiting_on": "the platform lead", "since": since}
+    monkeypatch.setattr(s, "free_text_allowed", [*s.free_text_allowed, "blockers"])
+    with session() as db:
+        work.record(
+            db, "billing-api", tracker_id="ABC-7", state="blocked", source="x",
+            unblocks_when="the read-only role exists",
+            meanwhile="the export runs against a copy", ask="Can the role be created today?",
+        )  # fmt: skip
+        p = service.projects(db)[0]
+        b = work.blocker(db, p.id, "ABC-7")
+        assert b["waiting_on"] == "the platform lead" and b["since"] == since  # kept
+        assert b["ask"] == "Can the role be created today?"
+        work.record(db, "billing-api", tracker_id="ABC-7", state="in progress", source="x")
+        assert work.blocker(db, p.id, "ABC-7") is None  # cleared once it moves on
+        with pytest.raises(service.WriteRefused, match="future"):
+            work.record(
+                db, "billing-api", tracker_id="ABC-7", state="blocked", source="x",
+                since=(datetime.now(tz) + timedelta(days=1)).isoformat(),
+            )  # fmt: skip
+
+
+def test_standup_notes_are_grouped_by_where_work_stands(s, monkeypatch):
+    """#73: merged, waiting on review, on re-approval, on another PR, blocked (in full) and in
+    progress, in the facts sessions write from and in the draft."""
+    monkeypatch.setattr(s, "free_text_allowed", [*s.free_text_allowed, "blockers"])
+    tz = _tz(s)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+
+    def at(h, m=0):
+        return datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h, minute=m)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        for tid, title, states, update in [
+            ("ACME-40", "Webhook retries", ["in review", "done"], "No more pileups"),
+            ("ACME-41", "Faster exports", ["in review"], "Exports finish in seconds"),
+            ("ACME-42", "Retry limits", ["needs re-approval"], "Limits are per customer now"),
+            ("ACME-43", "Retry dashboard", ["waiting on PR"], "Goes up once ACME-42 merges"),
+            ("ACME-44", "Invoice export", ["in progress"], "Invoices export to the ledger"),
+        ]:  # fmt: skip
+            for i, st in enumerate(states):
+                work.record(
+                    db, "billing-api", tracker_id=tid, state=st, source="x", title=title,
+                    update=update, at=at(9 + i).isoformat(),
+                )  # fmt: skip
+        work.record(
+            db, "billing-api", tracker_id="ACME-57", state="blocked", source="x",
+            title="Billing export", at=at(15, 40).isoformat(),
+            update="The export needs read access to the reporting database",
+            waiting_on="the platform lead", unblocks_when="the read-only role exists",
+            meanwhile="the export runs against a copy", ask="can the role be created today?",
+        )  # fmt: skip
+    with session() as db:
+        facts = work.standup(db, "acme robotics", d + timedelta(days=1))
+        stands = {
+            g: [i["tracker_id"] for i in items] for g, items in facts["where_things_stand"].items()
+        }
+        assert stands == {
+            "merged": ["ACME-40"],
+            "in_review": ["ACME-41"],
+            "needs_reapproval": ["ACME-42"],
+            "waiting_on_pr": ["ACME-43"],
+            "blocked": ["ACME-57"],
+            "in_progress": ["ACME-44"],
+        }
+        (b,) = facts["where_things_stand"]["blocked"]
+        assert b["blocker"]["waiting_on"] == "the platform lead"
+        assert b["blocker"]["since"].endswith("3:40 PM")
+        out = work.draft(db, "acme robotics", d + timedelta(days=1))
+    day = f"{at(15, 40):%a}"
+    assert out["blockers"] == (
+        "**Blocked: Billing export (ACME-57).** The export needs read access to the reporting "
+        f"database. Waiting on the platform lead since {day} 3:40 PM. Unblocks when the read-only "
+        "role exists. Meanwhile the export runs against a copy. Ask: Can the role be created today?"
+    )
+    heads = [x for x in out["details"].splitlines() if not x.startswith("- ")]
+    assert heads[:6] == [
+        "Merged:",
+        "Waiting on review:",
+        "Waiting on re-approval:",
+        "Waiting on another PR:",
+        "Blocked:",
+        "In progress:",
+    ], out["details"]
+    assert "- ACME-42 Retry limits: needs re-approval." in out["details"]
