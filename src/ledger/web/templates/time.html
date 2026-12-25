@@ -51,10 +51,10 @@ function correct(d) {  // values arrive as data attributes: any name is safe
 </section>{% endif %}
 {% if v.possible %}<section class="card">
   <h2>Possible time</h2>
-  <p class="why">Quick prompts with long gaps between them, so little of it was counted. Were you working through it? Keep it (with another ticket if you like) or drop it.</p>
+  <p class="why">{% if v.possible|selectattr("unattended")|list %}Time not counted until you decide: replies that kept finishing long after the last prompt, or quick prompts with long gaps between them. Were you working through it?{% else %}Quick prompts with long gaps between them, so little of it was counted. Were you working through it?{% endif %} Keep it (with another ticket if you like) or drop it.</p>
   {% for p in v.possible %}<div class="time-row">
     <span class="when">{{ p.start|clock }}–{{ p.end|clock }}</span>
-    <span>{% if p.tracker_id %}<span class="tid">{{ p.tracker_id }}</span>{% else %}<span class="why">No ticket</span>{% endif %} <span class="kind">{{ p.project }} · {{ p.prompts }} prompt{{ "s" if p.prompts != 1 }}{% if p.quiet_minutes %} · quiet {{ hm(p.quiet_minutes) }}{% endif %}{% if p.before %} · last activity {{ p.before|clock }}{% endif %}{% if p.after %}, next {{ p.after|clock }}{% endif %}</span></span>
+    <span>{% if p.tracker_id %}<span class="tid">{{ p.tracker_id }}</span>{% else %}<span class="why">No ticket</span>{% endif %} <span class="kind">{{ p.project }} · {% if p.unattended %}{{ p.replies }} repl{{ "ies" if p.replies != 1 else "y" }} with no prompt{% if p.asked %} since {{ p.asked|clock }}{% endif %}{% else %}{{ p.prompts }} prompt{{ "s" if p.prompts != 1 }}{% endif %}{% if p.quiet_minutes %} · quiet {{ hm(p.quiet_minutes) }}{% endif %}{% if p.before and not p.unattended %} · last activity {{ p.before|clock }}{% endif %}{% if p.after %}, next {{ p.after|clock }}{% endif %}</span></span>
     <span class="dur">{{ hm(p.minutes) }}</span>
     <span><form method="post" action="/time/{{ v.day }}/possible" style="display:inline-flex;gap:6px"><input type="hidden" name="client" value="{{ client }}"><input type="hidden" name="id" value="{{ p.id }}"><input name="tracker_id" placeholder="{{ p.tracker_id or 'ticket' }}" size="8" aria-label="Ticket"><button type="submit" name="action" value="keep" class="primary">Keep</button><button type="submit" name="action" value="drop" class="small">Drop</button></form></span>
   </div>{% endfor %}
@@ -117,7 +117,7 @@ function correct(d) {  // values arrive as data attributes: any name is safe
 </section>
 {% if v.not_billed %}<section class="card"><details>
   <summary><strong>Not billed</strong> <span class="why">{{ v.not_billed|length }} stretch{{ "es" if v.not_billed|length != 1 }} that may have been work, left out when the day was entered</span></summary>
-  {% for p in v.not_billed %}<div class="time-row"><span class="when">{{ p.start|clock }}–{{ p.end|clock }}</span><span>{% if p.tracker_id %}<span class="tid">{{ p.tracker_id }}</span> {% endif %}<span class="kind">{{ p.project }} · {{ p.prompts }} prompt{{ "s" if p.prompts != 1 }}{% if p.quiet_minutes %} · quiet {{ hm(p.quiet_minutes) }}{% endif %}{% if p.before %} · last activity {{ p.before|clock }}{% endif %}{% if p.after %}, next {{ p.after|clock }}{% endif %}</span></span><span class="dur">{{ hm(p.minutes) }}</span><span></span></div>{% endfor %}
+  {% for p in v.not_billed %}<div class="time-row"><span class="when">{{ p.start|clock }}–{{ p.end|clock }}</span><span>{% if p.tracker_id %}<span class="tid">{{ p.tracker_id }}</span> {% endif %}<span class="kind">{{ p.project }} · {% if p.unattended %}{{ p.replies }} repl{{ "ies" if p.replies != 1 else "y" }} with no prompt{% if p.asked %} since {{ p.asked|clock }}{% endif %}{% else %}{{ p.prompts }} prompt{{ "s" if p.prompts != 1 }}{% endif %}{% if p.quiet_minutes %} · quiet {{ hm(p.quiet_minutes) }}{% endif %}{% if p.before and not p.unattended %} · last activity {{ p.before|clock }}{% endif %}{% if p.after %}, next {{ p.after|clock }}{% endif %}</span></span><span class="dur">{{ hm(p.minutes) }}</span><span></span></div>{% endfor %}
 </details></section>{% endif %}
 {% if v.excluded %}<section class="card"><details>
   <summary><strong>Not billable</strong> <span class="why">{{ v.excluded|length }} stretch{{ "es" if v.excluded|length != 1 }}</span></summary>

@@ -491,6 +491,10 @@ def build(*, trusted: bool = False) -> MCPServer:
         ticket: correct_time) and proposals (kept or dropped on the Time page). Ask about `gaps`
         (meetings or work outside a session?) and `unassigned_folders` too; they don't block.
 
+        A `possible` block with `unattended` true is replies that kept finishing long after
+        the last prompt (`last_activity_before`), with nobody asking anything: not counted
+        until kept (keep it if the user was there, or the work was theirs to bill).
+
         The daily check, in one pass: for each `possible` block, look at what was asked around
         `last_activity_before` and `first_activity_after` in the session's own log, and for each
         row with `ticket_from` "branch", whether that work was really that ticket. Show the user

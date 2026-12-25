@@ -5,7 +5,16 @@ import runpy
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
-from ledger.rules import Block, snap, subtract, ticket_in_branch, tidy, time_blocks, to_quarters
+from ledger.rules import (
+    Block,
+    snap,
+    subtract,
+    ticket_in_branch,
+    tidy,
+    time_blocks,
+    to_quarters,
+    unattended,
+)
 
 T0 = datetime(2026, 3, 9, 14, 0, tzinfo=UTC)
 DAY = (datetime(2026, 3, 9, 4, 0, tzinfo=UTC), datetime(2026, 3, 10, 4, 0, tzinfo=UTC))
@@ -395,3 +404,34 @@ def test_a_reply_and_a_prompt_at_the_same_instant():
     for events in (in_order, swapped):
         blocks = rules.time_blocks(events, t - hour, t + 5 * hour)
         assert sum(b.minutes for b in blocks) == 120, events
+
+
+def test_unattended_is_what_runs_past_the_limit_after_each_prompt():
+    t = datetime(2026, 3, 2, 14, 0, tzinfo=UTC)
+    key = (1, "ACME-42")
+    events = [(t, "prompt", key)] + [
+        (t + timedelta(minutes=m), "stop", key) for m in range(8, 71, 8)
+    ]  # replies until 15:04, no prompt after 14:00
+    events += [(t + timedelta(minutes=70), "stop", key)]
+    blocks = time_blocks(events, t - timedelta(hours=1), t + timedelta(hours=3))
+    assert [(b.start, b.end) for b in blocks] == [(t, t + timedelta(minutes=70))]
+    away = unattended(events, blocks, timedelta(minutes=30))
+    assert [(b.start, b.end) for b in away] == [
+        (t + timedelta(minutes=30), t + timedelta(minutes=70))
+    ]
+    # A new prompt starts the count again: nothing runs 30 minutes past either prompt.
+    again = [*events, (t + timedelta(minutes=25), "prompt", key)]
+    blocks = time_blocks(again, t - timedelta(hours=1), t + timedelta(hours=3))
+    away = unattended(again, blocks, timedelta(minutes=30))
+    assert [(b.start, b.end) for b in away] == [
+        (t + timedelta(minutes=55), t + timedelta(minutes=70))
+    ]
+    # A block clipped at the start of the day still counts from its prompt the evening before.
+    late = [(t, "prompt", key)] + [
+        (t + timedelta(minutes=m), "stop", key) for m in range(10, 61, 10)
+    ]
+    blocks = time_blocks(late, t + timedelta(minutes=20), t + timedelta(hours=3))
+    away = unattended(late, blocks, timedelta(minutes=30))
+    assert [(b.start, b.end) for b in away] == [
+        (t + timedelta(minutes=30), t + timedelta(minutes=60))
+    ]

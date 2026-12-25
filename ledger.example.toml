@@ -62,6 +62,7 @@
 # drop_under_half = true                 # under half a step is dropped (false: billed as a step)
 # join_gap_minutes = 15                  # stretches of the same ticket closer than this join
 # possible_gap_minutes = 60              # quick prompts this close together: possible time; 0: off
+# unattended_minutes = 0                 # replies this long after a prompt, with no new one: flagged, kept or dropped; 0: off
 # time_tracker = ""                       # your time tracker's name (Toggl, Harvest…); per client on the board
 # client_token_file = ""                 # where Claude Code's hook reads its token; empty:
 #                                          # $CLAUDE_CONFIG_DIR/ledger-token, else ~/.ledger-token

@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.7
+
+- **Unattended stretches can be flagged** (#79). A session that kept working long after the last
+  prompt (a long task, a loop of tool calls) was billed for all of it, since each finished reply
+  extended the block. A new setting, `unattended_minutes` (off by default, so nothing changes
+  until you set it), leaves out whatever runs past that many minutes after the latest prompt
+  and lists it with possible time to keep or drop, on the Time page and in `time_day`.
+
 ## 0.4.6
 
 - **Moving a row to another ticket keeps the day's total** (#77). The Correct button filled in

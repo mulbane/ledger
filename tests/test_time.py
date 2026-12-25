@@ -1345,3 +1345,52 @@ def test_a_correction_says_when_rounding_raised_the_total(s, board):
     with session() as db:
         v = timetrack.day(db, "Acme Robotics", d)
         assert v["minutes"] == 60 and v["exact_minutes"] == 55
+
+
+def test_unattended_replies_wait_to_be_kept_when_the_setting_is_on(s, board, monkeypatch):
+    """#79: a prompt at 14:00 starts a long task; replies keep finishing until 15:10 with no
+    prompt in between. Off (the default), all 70 minutes count, as before. With
+    unattended_minutes = 30, 14:30-15:10 is left out and listed to keep or drop."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=14)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        for kind, m in [("prompt", 0), *(("stop", m) for m in range(7, 71, 7))]:
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="acme-42-retries",
+                session_id="s1",
+                event=kind,
+                at=t0 + timedelta(minutes=m),
+            )
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["exact_minutes"] == 70 and v["possible"] == []
+    monkeypatch.setattr(s, "unattended_minutes", 30)
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["exact_minutes"] == 30
+        (p,) = v["possible"]
+        assert p["unattended"] and p["tracker_id"] == "ACME-42" and p["replies"] == 6
+        assert (p["start"], p["end"]) == (t0 + timedelta(minutes=30), t0 + timedelta(minutes=70))
+        assert timetrack.to_settle(v)["possible"] == 1
+        (seen,) = timetrack.for_session(v, {})["possible"]
+        assert seen["unattended"] and seen["minutes"] == 40
+    page = html.unescape(board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text)
+    assert "6 replies with no prompt since" in page
+    with session() as db:
+        assert timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=True) == "kept"
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["exact_minutes"] == 70 and v["possible"] == []
+        (kept,) = [r for r in v["rows"] if r["kind"] == "entry"]
+        assert kept["tracker_id"] == "ACME-42"
+        timetrack.remove(db, kept["id"], source="test")
+    with session() as db:
+        assert timetrack.settle_possible(db, "Acme Robotics", d, p["id"], keep=False) == "dropped"
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        assert v["exact_minutes"] == 30 and v["possible"] == []

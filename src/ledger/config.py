@@ -102,6 +102,8 @@ class Settings(BaseSettings):
     drop_under_half: bool = True
     join_gap_minutes: int = 15
     possible_gap_minutes: int = 60  # quick prompts this close together: possible time; 0: off
+    # Replies with no prompt for longer than this: flagged, and not counted until kept; 0: off.
+    unattended_minutes: int = 0
     time_tracker: str = ""  # the time tracker's name (e.g. Toggl, Harvest); per client on the board
 
     # ---- standups -----------------------------------------------------------------------

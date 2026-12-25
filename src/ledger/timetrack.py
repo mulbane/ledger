@@ -28,6 +28,7 @@ from .rules import (
     ticket_in_branch,
     tidy,
     time_blocks,
+    unattended,
 )
 from .service import (
     WriteRefused,
@@ -247,8 +248,9 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     for e in events:
         if e.project_id is None and e.at >= start:
             unassigned[e.dir] = unassigned.get(e.dir, 0) + 1
+    keyed = [(e.at, e.event, (e.project_id, e.tracker_id)) for e in events if e.project_id in ids]
     raw = time_blocks(
-        [(e.at, e.event, (e.project_id, e.tracker_id)) for e in events if e.project_id in ids],
+        keyed,
         start,
         end,
         idle=timedelta(minutes=s.idle_minutes),
@@ -283,7 +285,18 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     rounding = _tracker(db, client) if client else {}
     step = rounding.get("round_minutes") or s.round_minutes
     mode = rounding.get("round_mode") or s.round_mode
-    computed = tidy(subtract(raw, [(t.start, t.end) for t in entries + excluded]))
+    # Replies long after the latest prompt, with nobody asking anything: left out until kept
+    # (#79). Off unless unattended_minutes is set.
+    away = (
+        unattended(keyed, raw, timedelta(minutes=s.unattended_minutes))
+        if s.unattended_minutes
+        else []
+    )
+    computed = tidy(
+        subtract(
+            raw, [(t.start, t.end) for t in entries + excluded] + [(b.start, b.end) for b in away]
+        )
+    )
     computed, pieces = _fold_leftovers(computed, pieces, raw, step / 2)
     checks = _correction_checks(entries, pieces, raw, excluded, start, end)
     rows = [
@@ -380,6 +393,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
             ]
             r["branch"] = max(set(labels), key=labels.count) if labels else None
     possible = _possible(db, d, mine_events, rows, all_entries, names, start, end, raw)
+    possible = _unattended(db, d, keyed, away, entries + excluded, names) + possible
     totals: dict[tuple, float] = {}
     untracked: dict[str, list[str]] = {}  # project -> notes of time without a ticket
     for r in rows:
@@ -620,6 +634,51 @@ def _possible(db, d, events, rows, entries, names, start, end, raw=()) -> list[d
                     "before": before,
                     "after": after,
                     "quiet_minutes": round(quiet),
+                }
+            )
+    return out
+
+
+def _unattended(db, d, events, away, entries, names) -> list[dict]:
+    """Unattended stretches still to decide: not covered by time entered or marked not billable,
+    and not dropped before. Kept or dropped like possible time (same ids, same settle_possible)."""
+    gone = {}
+    for key in _dismissed(db, d):
+        parsed = _parse_possible(key)
+        if parsed:
+            gone.setdefault(parsed[2], []).append((parsed[0], parsed[1]))
+    taken = [(t.start, t.end) for t in entries]
+    out = []
+    for b in away:
+        pid, tid = b.key
+        for piece in subtract([b], taken + gone.get(pid, [])):
+            if piece.minutes < 1:
+                continue
+            asked = max(
+                (at for at, kind, k in events if kind == "prompt" and k == b.key and at <= b.start),
+                default=None,
+            )
+            out.append(
+                {
+                    "id": _possible_id(piece.start, piece.end, pid),
+                    "unattended": True,
+                    "project": names[pid],
+                    "project_id": pid,
+                    "tracker_id": tid,
+                    "start": piece.start,
+                    "end": piece.end,
+                    "minutes": piece.minutes,
+                    "prompts": 0,
+                    # The prompt it all followed, and how many replies finished since.
+                    "asked": asked,
+                    "replies": sum(
+                        1
+                        for at, kind, k in events
+                        if kind == "stop" and k == b.key and piece.start < at <= piece.end
+                    ),
+                    "before": asked,
+                    "after": None,
+                    "quiet_minutes": 0,
                 }
             )
     return out
@@ -1122,6 +1181,9 @@ def for_session(view: dict, titles: dict | None = None) -> dict:
                 "project": p["project"],
                 "ticket": p["tracker_id"],
                 "prompts": p["prompts"],
+                # Replies kept finishing this long after the last prompt (#79): was anyone
+                # there? Kept, it bills; dropped, it doesn't.
+                "unattended": bool(p.get("unattended")),
                 # To decide from: the last activity before, the first after, and how long it
                 # was quiet. Look up what was asked around those times in the session's log.
                 "last_activity_before": p["before"].astimezone(tz).strftime("%H:%M")

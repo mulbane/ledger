@@ -157,6 +157,23 @@ def time_blocks(
     return clipped
 
 
+def unattended(events, blocks, after: timedelta) -> list[Block]:
+    """The parts of counted `blocks` more than `after` past their latest prompt: replies kept
+    finishing (a long task, a loop of tool calls) with nobody asking anything. The first `after`
+    minutes of each prompt count as attended. `events`: (at, kind, key), as for time_blocks."""
+    out: list[Block] = []
+    for b in blocks:
+        asked = sorted(at for at, kind, k in events if kind == "prompt" and k == b.key)
+        # The prompt that started the block may be before the day did (the block is clipped).
+        marks = [t for t in asked if b.start < t < b.end]
+        first = max((t for t in asked if t <= b.start), default=b.start)
+        for a, z in zip([first, *marks], [*marks, b.end], strict=True):
+            s = max(a + after, b.start)
+            if z > s:
+                out.append(Block(b.key, s, z))
+    return out
+
+
 def subtract(blocks, taken):
     """Blocks minus the [start, end) intervals in `taken` (hand-entered time wins)."""
     out = []

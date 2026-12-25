@@ -54,6 +54,7 @@ project's page or with `ledger configure <project> --client ... --dirs ... --pri
 | `drop_under_half` | `true` | Under half a step is dropped (`false`: billed as one step) |
 | `join_gap_minutes` | `15` | Stretches of the same ticket closer than this are joined |
 | `possible_gap_minutes` | `60` | Quick prompts no further apart than this, whose time wasn't counted, show as possible time to keep or drop; `0` turns it off |
+| `unattended_minutes` | `0` | Replies that keep finishing this long after the latest prompt, with no new one, are left out and shown with possible time to keep or drop (a long task or a loop nobody was watching); `0` turns it off and counts them as before |
 | `time_tracker` | *(empty)* | Your time tracker's name (Toggl, Harvest, Jira Tempo…), for clients that don't set their own (**⚙ time tracker** on the Time page); empty: time isn't entered anywhere |
 | `client_token_file` | *(empty)* | Where Claude Code's hook reads its token (Codex uses `$CODEX_HOME/ledger-token`); empty: `$CLAUDE_CONFIG_DIR/ledger-token`, else `~/.ledger-token` |
 | `standup_cutoff` | `10:30` | The draft is saved as the day's notes at this time, for clients without a meeting time of their own (set on the Standup card's ⚙) |

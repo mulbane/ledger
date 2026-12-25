@@ -41,6 +41,14 @@ keep it, and a dropped one isn't suggested again, even if the day's time changes
 one says what to decide from: the last activity before it, the next after it, and how long it
 was quiet.
 
+**Unattended stretches** (off by default). A session can keep working long after the last
+prompt (a long task, a loop of tool calls), and each finished reply extends the block, so all
+of it is billed though nobody may have been there. Set `unattended_minutes` (say 30) and
+whatever runs past that many minutes after the latest prompt, with no new one, is left out of
+the day and listed with possible time ("12 replies with no prompt since 2:00 PM"): keep it
+and it bills, drop it and it doesn't. The first `unattended_minutes` after each prompt still
+count as usual.
+
 **Where a row's ticket comes from.** Counted time takes its ticket from the branch that was
 checked out, which isn't always what the work was (reviewing someone else's pull request,
 a quick unrelated fix). Those rows say "ticket from the branch"; check them when you check the
