@@ -74,7 +74,8 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
 - **Time per ticket** from session activity, rounded fairly, for whatever time tracker each client
   uses. Enter it by hand from the ready-made rows, or let a session do it. What was billed and what
   Ledger saw are both kept, and long stretches a session ran on its own with no prompt can be
-  left for you to keep or drop (`unattended_minutes`). See [time tracking](docs/time-tracking.md).
+  left for you to keep or drop (`unattended_minutes`). Rows whose prompts named other tickets
+  than the branch's say so, or can take the prompts' ticket (`ticket_from_prompts`). See [time tracking](docs/time-tracking.md).
 - **AI usage**: tokens and what they cost, per client, project and model, for any range of days, at
   API prices and as each one's share of what you pay for your subscription. See
   [AI usage](docs/tokens.md).
@@ -108,7 +109,7 @@ connection it ever makes is to your own sign-in provider, if you set up single s
    Your data stays, and Ledger updates its tables when it starts.
 
 There's no going back to an older version after an upgrade except by restoring the backup. To
-stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.7`), or `:0` for the latest
+stay on one version, run a specific tag (`ghcr.io/mulbane/ledger:0.4.8`), or `:0` for the latest
 0.x release; with Compose, set `LEDGER_VERSION`.
 
 ## More

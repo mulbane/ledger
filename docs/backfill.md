@@ -7,8 +7,8 @@ where each ticket stood. Both are safe to run more than once; nothing is counted
 
 Your coding assistant keeps a transcript of every session on your machine. The importer reads
 them and sends Ledger only when each prompt and reply happened, in which folder, and the ticket
-from the branch name, plus each reply's token counts ([AI usage](tokens.md)). It never sends what
-was said.
+from the branch name, the ticket ids each prompt names (found on your machine), plus each reply's
+token counts ([AI usage](tokens.md)). It never sends what was said.
 
 After connecting (Settings → Connect), run on the machine where you code:
 

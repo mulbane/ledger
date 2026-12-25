@@ -1021,6 +1021,7 @@ async def api_activity(request: Request):
                 branch=str(body.get("branch") or ""),
                 session_id=str(body.get("session_id") or ""),
                 event=str(body.get("event") or ""),
+                tickets=body.get("tickets"),
             )
         except service.WriteRefused as ex:
             raise HTTPException(400, str(ex)) from None

@@ -6,9 +6,11 @@ board's URL filled in. They hold no token: each reads it from a file on the mach
 when `CLAUDE_CONFIG_DIR` is set, else `~/.ledger-token`.
 
 What is sent, per prompt and per finished reply: the event, the repo's folder name, the branch
-name (the server keeps only the ticket id in it) and the session id. And per reply, its token
-counts and model (`message.usage`, once per message id, since a reply's counts are written on
-several lines), from the session's transcript and its subagents'. Never anything said.
+name (the server keeps only the ticket id in it) and the session id. Per prompt, also the ticket
+ids it names (`ACME-57`, written in capitals; at most three), found on this machine: the prompt's
+text itself is never sent. And per reply, its token counts and model (`message.usage`, once per
+message id, since a reply's counts are written on several lines), from the session's transcript
+and its subagents'. Never anything said.
 """
 
 from __future__ import annotations
@@ -29,6 +31,28 @@ def ledger_token():
         if path and os.path.isfile(os.path.expanduser(path)):
             return open(os.path.expanduser(path)).read().strip()
     raise SystemExit("ledger: no token file found")
+"""
+
+#: Ticket ids named in a prompt, shared by all four scripts. The same shape as the server's
+#: `BRANCH_TICKET`, but the letters must be written in capitals (`ACME-57`, not prose like
+#: "re-1"). Read on the person's machine: only the ids, at most MAX_TICKETS, are sent; the server
+#: keeps those whose prefix it knows.
+TICKETS = r"""
+import re
+TICKET_IN_PROMPT = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,9})-(\d{1,6})(?!\d)")
+MAX_TICKETS = 3
+
+
+def tickets_in(text, found=()):
+    "The ticket ids `text` names, after those in `found`: in order, once each, at most three."
+    out = list(found)
+    for letters, number in TICKET_IN_PROMPT.findall(text if isinstance(text, str) else ""):
+        t = f"{letters}-{int(number)}"
+        if len(out) >= MAX_TICKETS:
+            break
+        if t not in out:
+            out.append(t)
+    return out
 """
 
 #: The sweep (`--recent`), shared by both importers. After a reply the hook also re-imports other
@@ -82,7 +106,8 @@ HOOK = (
     r"""#!/bin/bash
 # Ledger's activity hook for Claude Code. Runs on every prompt (UserPromptSubmit) and every
 # finished reply (Stop). It sends the session's folder, branch and id in the background and
-# always exits 0, so it can never hold a session up.
+# always exits 0, so it can never hold a session up. On a prompt it also sends the ticket ids
+# the prompt names (ACME-57), found here; the prompt's text is never sent.
 input=$(cat)
 # An automated session (e.g. one that writes the morning standup) isn't your work time.
 if [ -n "${LEDGER_NO_ACTIVITY:-}" ]; then exit 0; fi
@@ -90,6 +115,7 @@ if [ -n "${LEDGER_NO_ACTIVITY:-}" ]; then exit 0; fi
 import json, os, subprocess, urllib.request
 """
     + _TOKEN
+    + TICKETS
     + r"""
 d = json.loads(os.environ.get("LEDGER_HOOK_INPUT") or "{}")
 cwd = d.get("cwd") or os.getcwd()
@@ -131,10 +157,13 @@ def automated():
 if automated():
     raise SystemExit
 top = git("rev-parse", "--show-toplevel") or cwd
-body = json.dumps({"dir": os.path.basename(top.rstrip("/")),
-                   "branch": git("branch", "--show-current"),
-                   "session_id": d.get("session_id", ""),
-                   "event": d.get("hook_event_name", "")}).encode()
+body = {"dir": os.path.basename(top.rstrip("/")), "branch": git("branch", "--show-current"),
+        "session_id": d.get("session_id", ""), "event": d.get("hook_event_name", "")}
+if body["event"] == "UserPromptSubmit":
+    found = tickets_in(d.get("prompt"))  # only the ids leave this machine
+    if found:
+        body["tickets"] = found
+body = json.dumps(body).encode()
 req = urllib.request.Request("__URL__/api/activity", data=body, method="POST",
                              headers={"Authorization": "Bearer " + ledger_token(),
                                       "Content-Type": "application/json"})
@@ -158,7 +187,8 @@ IMPORT = (
     r'''#!/usr/bin/env python3
 """Ledger's history importer for Claude Code. Reads session transcripts and sends, per turn,
 only: when the user prompted, when the reply finished, the repo folder, the branch and the
-session id; and per reply, its token counts and model (subagents' too). Never anything said.
+session id; per prompt, the ticket ids it names (ACME-57; found here, the text isn't sent); and
+per reply, its token counts and model (subagents' too). Never anything said.
 Safe to run again: Ledger skips what it already has.
 
   python3 ledger-import.py                    # every transcript in $CLAUDE_CONFIG_DIR
@@ -177,6 +207,7 @@ SKIP = ("<task-notification", "<local-command-stdout", "<cross-session-message",
 AUTOMATED = ("<task-notification", "<cross-session-message", "<artifact-content-authored-by-others")
 '''
     + _TOKEN
+    + TICKETS
     + SWEEP
     + r"""
 
@@ -202,6 +233,15 @@ def automated(d):
     if isinstance(c, list):
         c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
     return isinstance(c, str) and c.lstrip().startswith(AUTOMATED)
+
+
+def prompt_text(d):
+    "What the person typed, read only to find ticket ids in it (context added to it is left out)."
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        c = [p.get("text") for p in c if isinstance(p, dict) and p.get("type") == "text"]
+        return "\n".join(t for t in c if isinstance(t, str) and not t.lstrip().startswith("<"))
+    return c if isinstance(c, str) else ""
 
 
 def is_prompt(d):
@@ -255,7 +295,11 @@ def events(path, since, until=None):
                 out.append({**ctx, "event": "stop", "at": last_reply})
             ctx = {"dir": folder(d.get("cwd")), "branch": d.get("gitBranch") or "",
                    "session_id": d.get("sessionId") or os.path.basename(path)[:-6]}
-            out.append({**ctx, "event": "prompt", "at": ts})
+            ev = {**ctx, "event": "prompt", "at": ts}
+            found = tickets_in(prompt_text(d))  # only the ids are sent, never the text
+            if found:
+                ev["tickets"] = found
+            out.append(ev)
             last_reply = None
         elif automated(d):
             # Whatever the session does next answers automation, not the person: their turn

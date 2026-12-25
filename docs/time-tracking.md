@@ -1,8 +1,8 @@
 # Time tracking
 
 Ledger turns your sessions' activity into time per ticket: a hook sends each prompt and each
-finished reply (the folder, the branch and the session id; never what was said), and Ledger works
-out the time from them. **Settings → Connect** sets the hook up; doing it by hand is
+finished reply (the folder, the branch and the session id, and with a prompt the ticket ids it
+names; never what was said), and Ledger works out the time from them. **Settings → Connect** sets the hook up; doing it by hand is
 [below](#setting-up-the-hooks-by-hand).
 
 ## How time is counted
@@ -54,6 +54,17 @@ checked out, which isn't always what the work was (reviewing someone else's pull
 a quick unrelated fix). Those rows say "ticket from the branch"; check them when you check the
 day. A billed row sits on whole steps, so it also says when its minutes really fell ("worked
 4:50–5:05pm" on a 4:45–5:00 row): that work is already counted.
+
+**Tickets named in prompts.** A long session can stay on one branch while the work moves
+between tickets. The hook reads ticket ids in your prompts on your machine (`ACME-57`, written
+in capitals) and sends only those ids, never what you wrote. Ledger keeps one only if it's
+from a ticket family the client already has (so `UTF-8` isn't a ticket), and it holds for the
+session's next prompts until another is named or the branch's ticket changes. By default
+nothing is counted differently: a row whose prompts named other tickets says so ("prompts
+named ACME-57, ACME-61"), so you can move it before entering the day. Set
+`ticket_from_prompts = true` and counted time takes the prompts' ticket instead, falling back
+to the branch's; those rows say "from prompts". Hooks installed before 0.4.8 send no ids:
+reinstall them with Connect to pick this up.
 
 **Checking a day, every day.** Ask a connected session to check the day before it's entered:
 it reads `time_day`, looks up what you were doing around each uncertain stretch and each
@@ -226,7 +237,8 @@ finished turn, and the rest on a later run. To import past sessions once: `pytho
 ### Codex
 
 The same as Claude Code: a hook sends each prompt and each finished reply (folder name, branch,
-session id; never what was said), and an importer fills in history from Codex's session logs.
+session id, and with a prompt the ticket ids it names; never what was said), and an importer
+fills in history from Codex's session logs.
 **Settings → Connect** sets both up. By hand:
 
 ```sh
@@ -259,8 +271,8 @@ imports that session's log, and at most every 10 minutes other logs changed late
 `python3 ~/.codex/hooks/ledger-import.py --since 2026-01-01` (at most `backfill_days` back). It
 reads every `sessions/YYYY/MM/DD/rollout-*.jsonl` under `$CODEX_HOME` (else `~/.codex`), and
 takes each turn's start and finish (`task_started`, `task_complete`), with the folder and branch
-from the log's `session_meta`. Codex says this log format isn't a stable interface: lines the
-importer can't use are skipped and counted in what it prints, and a log with no turns it
+from the log's `session_meta` and the ticket ids your message in that turn names. Codex says
+this log format isn't a stable interface: lines the importer can't use are skipped and counted in what it prints, and a log with no turns it
 recognises is named, so a format change shows instead of silently losing time.
 
 Codex has its own token file: `$LEDGER_TOKEN_FILE` if set, else `$CODEX_HOME/ledger-token`

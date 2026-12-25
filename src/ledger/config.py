@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     possible_gap_minutes: int = 60  # quick prompts this close together: possible time; 0: off
     # Replies with no prompt for longer than this: flagged, and not counted until kept; 0: off.
     unattended_minutes: int = 0
+    # Computed time takes the ticket the session's prompts named, else the branch's. Off: the
+    # branch's ticket, and a row whose prompts named others says so.
+    ticket_from_prompts: bool = False
     time_tracker: str = ""  # the time tracker's name (e.g. Toggl, Harvest); per client on the board
 
     # ---- standups -----------------------------------------------------------------------

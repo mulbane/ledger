@@ -4,6 +4,16 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.8
+
+- **Tickets named in prompts** (#78). A long session on one branch put all its time on the
+  branch's ticket, however the work moved. The hooks and importers now send the ticket ids a
+  prompt names (found on your machine; the prompt's text is never sent), and Ledger keeps those
+  from the client's own ticket families. A row whose prompts named other tickets says so on
+  the Time page and in `time_day`; a new setting, `ticket_from_prompts` (off by default),
+  makes counted time take the prompts' ticket instead. Adds a column to activity events (runs
+  on start). Reinstall hooks with Connect to send ticket ids.
+
 ## 0.4.7
 
 - **Unattended stretches can be flagged** (#79). A session that kept working long after the last

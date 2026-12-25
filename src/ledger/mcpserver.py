@@ -497,7 +497,9 @@ def build(*, trusted: bool = False) -> MCPServer:
 
         The daily check, in one pass: for each `possible` block, look at what was asked around
         `last_activity_before` and `first_activity_after` in the session's own log, and for each
-        row with `ticket_from` "branch", whether that work was really that ticket. Show the user
+        row with `ticket_from` "branch" (or "prompt": the ticket the session's prompts named),
+        whether that work was really that ticket; `prompts_named` lists other tickets the
+        prompts named while it was worked, the likeliest candidates. Show the user
         ONE list with a suggestion per item (keep, drop, or move to another ticket), then apply
         every answer at once with settle_day. A row's `worked` is when its minutes fell: a row
         billed 16:45-17:00 that worked 16:50-17:05 already covers work at 17:02, so never add

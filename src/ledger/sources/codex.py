@@ -14,6 +14,8 @@ line is `{"timestamp", "type", "payload"}`. It uses only:
   - `session_meta`: `payload.id`, `payload.cwd` and `payload.git.branch`;
   - `event_msg` with `payload.type` `task_started` (a prompt) and `task_complete` (a finished
     reply), at the line's `timestamp`;
+  - the person's message in a turn (`event_msg` `user_message`'s `payload.message`, or a
+    `response_item` `message` with `role` `user`), read only for the ticket ids it names;
   - `turn_context`: `payload.model`, and `event_msg` `token_count`: `payload.info.
     total_token_usage`, the session's running totals. Each reading's tokens are the change
     since the one before, so a repeated reading counts nothing.
@@ -21,13 +23,15 @@ Codex says this format isn't a stable interface, so everything else is ignored, 
 can't be used are skipped and counted, never fatal.
 
 What is sent, per prompt and per finished reply: the event, the repo's folder name, the branch
-name (the server keeps only the ticket id in it) and the session id; and the token counts and
-model from those readings. Never anything said.
+name (the server keeps only the ticket id in it) and the session id; per prompt, the ticket ids
+it names (`ACME-57`, written in capitals; at most three), found on this machine: the prompt's
+text itself is never sent; and the token counts and model from those readings. Never anything
+said.
 """
 
 from __future__ import annotations
 
-from .claude_code import SWEEP, _fill
+from .claude_code import SWEEP, TICKETS, _fill
 
 _TOKEN = r"""
 def ledger_token():
@@ -43,7 +47,8 @@ HOOK = (
     r"""#!/bin/bash
 # Ledger's activity hook for Codex. Runs on every prompt (UserPromptSubmit) and every finished
 # reply (Stop). It sends the session's folder, branch and id in the background and always
-# exits 0, so it can never hold a session up. Never anything said.
+# exits 0, so it can never hold a session up. On a prompt it also sends the ticket ids the
+# prompt names (ACME-57), found here. Never anything said.
 input=$(cat)
 # An automated session (e.g. one that writes the morning standup) isn't your work time.
 if [ -n "${LEDGER_NO_ACTIVITY:-}" ]; then
@@ -54,6 +59,7 @@ fi
 import json, os, subprocess, urllib.request
 """
     + _TOKEN
+    + TICKETS
     + r"""
 d = json.loads(os.environ.get("LEDGER_HOOK_INPUT") or "{}")
 event = d.get("hook_event_name", "")
@@ -67,10 +73,13 @@ def git(*a):
     except Exception:
         return ""
 top = git("rev-parse", "--show-toplevel") or cwd
-body = json.dumps({"dir": os.path.basename(top.rstrip("/")),
-                   "branch": git("branch", "--show-current"),
-                   "session_id": d.get("session_id", ""),
-                   "event": event}).encode()
+body = {"dir": os.path.basename(top.rstrip("/")), "branch": git("branch", "--show-current"),
+        "session_id": d.get("session_id", ""), "event": event}
+if event == "UserPromptSubmit":
+    found = tickets_in(d.get("prompt"))  # only the ids leave this machine
+    if found:
+        body["tickets"] = found
+body = json.dumps(body).encode()
 req = urllib.request.Request("__URL__/api/activity", data=body, method="POST",
                              headers={"Authorization": "Bearer " + ledger_token(),
                                       "Content-Type": "application/json"})
@@ -104,8 +113,9 @@ exit 0
 IMPORT = (
     r'''#!/usr/bin/env python3
 """Ledger's history importer for Codex. Reads Codex's session logs and sends, per turn, only:
-when it started, when it finished, the repo folder, the branch and the session id. Never
-anything said. Safe to run again: Ledger skips what it already has.
+when it started, when it finished, the repo folder, the branch and the session id; and per
+prompt, the ticket ids it names (ACME-57; found here, the text isn't sent). Never anything said.
+Safe to run again: Ledger skips what it already has.
 
   python3 ledger-import.py                    # every session log in $CODEX_HOME/sessions
   python3 ledger-import.py --since 2026-01-01
@@ -121,6 +131,7 @@ USAGE_URL = "__URL__/api/usage/batch"
 TURNS = {"task_started": "prompt", "task_complete": "stop"}
 '''
     + _TOKEN
+    + TICKETS
     + SWEEP
     + r"""
 
@@ -137,9 +148,23 @@ def text(v):
     return v if isinstance(v, str) else ""
 
 
+def said(d, p):
+    "The person's message on this line, read only to find ticket ids in it; else None."
+    if d["type"] == "event_msg" and p.get("type") == "user_message":
+        return text(p.get("message"))
+    if d["type"] == "response_item" and p.get("type") == "message" and p.get("role") == "user":
+        parts = p.get("content") if isinstance(p.get("content"), list) else []
+        found = [text(c.get("text")) for c in parts if isinstance(c, dict)]
+        # Context Codex adds as a user message (<environment_context>, AGENTS.md) is left out.
+        return "\n".join(t for t in found if not t.lstrip().startswith(("<", "# AGENTS.md")))
+    return None
+
+
 def events(path, since):
     "One session log: (events, unusable lines skipped, turn lines seen)."
     out, ctx, skipped, turns = [], None, 0, 0
+    # The open turn's prompt event, the ids its message names, and whether a turn is open.
+    prompt, found, open_turn = None, [], False
     for line in open(path, errors="replace"):
         if not line.strip():
             continue
@@ -161,15 +186,32 @@ def events(path, since):
                 ctx = {"dir": folder(text(p.get("cwd"))), "branch": text(git.get("branch")),
                        "session_id": sid}
             continue
+        message = said(d, p)
+        if message is not None:
+            found = tickets_in(message, found)  # only the ids are sent, never the text
+            if prompt is not None and found:
+                prompt["tickets"] = found
+            continue
         kind = TURNS.get(p.get("type")) if d["type"] == "event_msg" else None
         if not kind:
             continue  # everything else in the log isn't needed
         turns += 1
         ts = text(d.get("timestamp"))
+        ev = None
         if ctx is None or not ts:
             skipped += 1
         elif ts >= since:
-            out.append({**ctx, "event": kind, "at": ts})
+            ev = {**ctx, "event": kind, "at": ts}
+            out.append(ev)
+        if kind == "prompt":
+            if open_turn:
+                found = []  # the turn before never finished: what its message named stays there
+            # A message logged before its turn's start counts for that turn.
+            prompt, open_turn = ev, True
+            if ev is not None and found:
+                ev["tickets"] = found
+        else:
+            prompt, found, open_turn = None, [], False
     return out, skipped, turns
 
 

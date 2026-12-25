@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import ActivityEvent, EnteredDay, Meta, Project, TimeEntry
+from .models import ActivityEvent, EnteredDay, Handoff, Meta, Project, TimeEntry
 from .rules import (
     Block,
     branch_label,
@@ -92,6 +92,7 @@ def record(
     at: datetime | None = None,
     source: str = "live",
     capped: bool = True,
+    tickets: list | None = None,
 ) -> ActivityEvent | None:
     kind = EVENTS.get((event or "").strip())
     if not kind:
@@ -130,8 +131,57 @@ def record(
         branch_label=None if tid else branch_label(branch, ignore_ticket=True),
         source=source,
     )
+    if kind == "prompt" and p and branch_tickets(db, p.client):
+        e.prompt_ticket = _prompt_ticket(db, p, sid, when, tid, tickets)
     db.add(e)
     return e
+
+
+def _prompt_ticket(db: Session, p: Project, sid: str, when: datetime, tid, tickets) -> str | None:
+    """The ticket a prompt names (#78): the first of `tickets` (ids the hook found in the prompt,
+    on the user's machine) whose prefix is one of the client's known tickets', so UTF-8 or
+    ISO-9001 in a prompt isn't a ticket. A prompt naming none keeps what the session's last
+    prompt named, while the branch's ticket is the same."""
+    named = []
+    for x in (tickets if isinstance(tickets, list) else [])[:3]:
+        t = ticket_in_branch(str(x)[:20])
+        if t and t not in named:
+            named.append(t)
+    if named:
+        mine = [q.id for q in projects(db, include_archived=True) if q.client == p.client]
+        known = {
+            t.split("-")[0]
+            for t in [
+                *db.scalars(
+                    select(ActivityEvent.tracker_id)
+                    .where(
+                        ActivityEvent.project_id.in_(mine), ActivityEvent.tracker_id.is_not(None)
+                    )
+                    .distinct()
+                ),
+                *db.scalars(
+                    select(Handoff.tracker_id).where(Handoff.project_id.in_(mine)).distinct()
+                ),
+                tid or "",
+            ]
+            if t
+        }
+        for t in named:
+            if t.split("-")[0] in known:
+                return t
+    last = db.scalars(
+        select(ActivityEvent)
+        .where(
+            ActivityEvent.session_id == sid,
+            ActivityEvent.event == "prompt",
+            ActivityEvent.at < when,
+        )
+        .order_by(ActivityEvent.at.desc())
+        .limit(1)
+    ).first()
+    if last is not None and last.tracker_id == tid and last.project_id == p.id:
+        return last.prompt_ticket
+    return None
 
 
 def record_batch(db: Session, events: list[dict]) -> dict:
@@ -162,6 +212,7 @@ def record_batch(db: Session, events: list[dict]) -> dict:
                 at=at,
                 source="import",
                 capped=False,
+                tickets=ev.get("tickets"),
             )
         except WriteRefused:
             e = None
@@ -248,7 +299,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     for e in events:
         if e.project_id is None and e.at >= start:
             unassigned[e.dir] = unassigned.get(e.dir, 0) + 1
-    keyed = [(e.at, e.event, (e.project_id, e.tracker_id)) for e in events if e.project_id in ids]
+    keyed = _keyed(events, ids, s.ticket_from_prompts)
     raw = time_blocks(
         keyed,
         start,
@@ -381,6 +432,21 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         r["ticket_from"] = "entered" if r["kind"] == "entry" else "branch"
         r.setdefault("worked_start", r["start"])
         r.setdefault("worked_end", r["end"])
+        if r["kind"] == "computed":
+            # What the session's prompts named while this was worked (#78): with
+            # ticket_from_prompts on, the row's own ticket may be one of them.
+            asked = [
+                e
+                for e in mine_events
+                if e.event == "prompt"
+                and e.project_id == r["project_id"]
+                and r["worked_start"] <= e.at < r["worked_end"]
+            ]
+            if any(e.prompt_ticket == r["tracker_id"] != e.tracker_id for e in asked):
+                r["ticket_from"] = "prompt"
+            r["prompts_named"] = sorted(
+                {e.prompt_ticket for e in asked if e.prompt_ticket} - {r["tracker_id"]}
+            )
     for r in rows:  # time without a ticket: say which branch it came from, when that's safe to say
         if r["kind"] == "computed" and not r["tracker_id"]:
             labels = [
@@ -636,6 +702,22 @@ def _possible(db, d, events, rows, entries, names, start, end, raw=()) -> list[d
                     "quiet_minutes": round(quiet),
                 }
             )
+    return out
+
+
+def _keyed(events, ids, from_prompts: bool) -> list[tuple]:
+    """Activity as (at, kind, (project, ticket)) for time_blocks. The ticket is the branch's,
+    or with `from_prompts` the one the session's prompts named (a reply goes with its prompt)."""
+    out, named = [], {}
+    for e in sorted(events, key=lambda e: e.at):
+        if e.project_id not in ids:
+            continue
+        tid = e.tracker_id
+        if from_prompts:
+            if e.event == "prompt":
+                named[e.session_id] = e.prompt_ticket
+            tid = named.get(e.session_id) or tid
+        out.append((e.at, e.event, (e.project_id, tid)))
     return out
 
 
@@ -1142,6 +1224,8 @@ def for_session(view: dict, titles: dict | None = None) -> dict:
                 # "branch": the ticket is the checked-out branch's; check it against what the
                 # work was. "entered": a person or session gave it.
                 "ticket_from": r.get("ticket_from", "branch" if not r.get("id") else "entered"),
+                # Other tickets the session's prompts named while this was worked (#78).
+                "prompts_named": r.get("prompts_named") or [],
                 # When the minutes really fell (billed rows sit on whole steps).
                 "worked": (
                     f"{r.get('worked_start', r['start']).astimezone(tz):%H:%M}"

@@ -209,6 +209,9 @@ class ActivityEvent(Base):
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"))
     tracker_id: Mapped[str | None] = mapped_column(String(20))
     branch_label: Mapped[str | None] = mapped_column(String(20))  # only when there's no ticket
+    # On a prompt: the ticket the session's prompts named (one of the client's known tickets),
+    # held until another is named or the branch's ticket changes. Never the prompt's text.
+    prompt_ticket: Mapped[str | None] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(10), default="live")  # live | import
 
 

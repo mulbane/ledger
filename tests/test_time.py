@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import select
 
 from ledger import service, timetrack, tokens, work
 from ledger.db import session
@@ -1394,3 +1395,91 @@ def test_unattended_replies_wait_to_be_kept_when_the_setting_is_on(s, board, mon
     with session() as db:
         v = timetrack.day(db, "Acme Robotics", d)
         assert v["exact_minutes"] == 30 and v["possible"] == []
+
+
+def _asked(db, at, branch="acme-42-retries", tickets=None, sid="s1", kind="prompt"):
+    return timetrack.record(
+        db,
+        dir="billing-api",
+        branch=branch,
+        session_id=sid,
+        event=kind,
+        at=at,
+        tickets=tickets,
+    )
+
+
+def test_a_prompt_keeps_only_tickets_from_the_clients_own_families(s):
+    """#78: ids the hook found in a prompt count only if the client already has tickets with
+    that prefix; a named ticket holds for the session's next prompts until another is named or
+    the branch's ticket changes."""
+    t0 = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+        m = iter(range(0, 600, 5))
+
+        def at():
+            return t0 + timedelta(minutes=next(m))
+
+        assert _asked(db, at(), tickets=["UTF-8", "GLOBEX-3", "ACME-57"]).prompt_ticket == "ACME-57"
+        assert _asked(db, at(), kind="stop").prompt_ticket is None  # replies go with their prompt
+        db.flush()
+        assert _asked(db, at()).prompt_ticket == "ACME-57"  # "ok, keep going"
+        db.flush()
+        assert _asked(db, at(), tickets=["acme-0061"]).prompt_ticket == "ACME-61"
+        db.flush()
+        assert _asked(db, at(), branch="acme-70-exports").prompt_ticket is None  # new branch
+        assert _asked(db, at(), sid="s2").prompt_ticket is None  # another session
+        assert _asked(db, at(), tickets=["not a ticket", 7, None]).prompt_ticket is None
+        # A client that doesn't work in tickets: nothing in a prompt is one either.
+        service.set_branch_tickets(db, "Acme Robotics", False, source="test")
+        assert _asked(db, at(), sid="s3", tickets=["ACME-57"]).prompt_ticket is None
+
+
+def test_rows_say_what_prompts_named_and_can_take_that_ticket(s, board, token, monkeypatch):
+    """#78: a morning on ACME-42's branch whose prompts named ACME-57. By default the row stays on
+    ACME-42 and says so; with ticket_from_prompts on, the time goes to ACME-57."""
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        db.query(ActivityEvent).delete()
+    auth = {"authorization": f"Bearer {token}"}
+    body = {"dir": "billing-api", "branch": "acme-42-retries", "session_id": "s1"}
+    assert board.post(
+        "/api/activity", json={**body, "event": "prompt", "tickets": ["ACME-42"]}, headers=auth
+    ).json()["recorded"]
+    events = [
+        {**body, "event": kind, "at": (t0 + timedelta(minutes=m)).isoformat(), **extra}
+        for kind, m, extra in [
+            ("prompt", 0, {}),
+            ("stop", 10, {}),
+            ("prompt", 12, {"tickets": ["ACME-57"]}),
+            ("stop", 30, {}),
+            ("prompt", 32, {}),
+            ("stop", 60, {}),
+        ]
+    ]
+    assert board.post("/api/activity/batch", json={"events": events}, headers=auth).json() == {
+        "added": 6,
+        "skipped": 0,
+    }
+    with session() as db:
+        live = db.scalars(select(ActivityEvent).where(ActivityEvent.source == "live")).one()
+        assert live.prompt_ticket == "ACME-42"
+        v = timetrack.day(db, "Acme Robotics", d)
+        (row,) = v["rows"]
+        assert row["tracker_id"] == "ACME-42" and row["ticket_from"] == "branch"
+        assert row["prompts_named"] == ["ACME-57"]
+        (seen,) = timetrack.for_session(v, {})["rows"]
+        assert seen["prompts_named"] == ["ACME-57"]
+    page = html.unescape(board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text)
+    assert "prompts named ACME-57" in page
+    monkeypatch.setattr(s, "ticket_from_prompts", True)
+    with session() as db:
+        v = timetrack.day(db, "Acme Robotics", d)
+        got = {r["tracker_id"]: (r["minutes"], r["ticket_from"]) for r in v["rows"]}
+        assert got == {"ACME-42": (15, "branch"), "ACME-57": (45, "prompt")}
+    assert "from prompts" in board.get(f"/time/{d.isoformat()}?client=Acme Robotics").text
