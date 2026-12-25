@@ -83,9 +83,12 @@ install the hook: see [time tracking](time-tracking.md#codex).
 ## Telling your sessions to use it
 
 Paste the snippet into your instructions file, so each session starts with the brief and hands off
-before it ends: [`CLAUDE.md.snippet`](../src/ledger/snippets/CLAUDE.md.snippet) for Claude Code,
-[`AGENTS.md.snippet`](../src/ledger/snippets/AGENTS.md.snippet) for Codex. Connect shows
-them too.
+before it ends: your board serves it at `/connect/CLAUDE.md.snippet` for Claude Code and
+`/connect/AGENTS.md.snippet` for Codex, and Connect shows it too. It's filled in from your settings:
+the ticket states (`task_states`), and the blocker details to pass if `free_text_allowed` includes
+`blockers`. After changing either setting, or upgrading Ledger, paste it again. The templates are
+[`CLAUDE.md.snippet`](../src/ledger/snippets/CLAUDE.md.snippet) and
+[`AGENTS.md.snippet`](../src/ledger/snippets/AGENTS.md.snippet).
 
 ## Checking it works
 

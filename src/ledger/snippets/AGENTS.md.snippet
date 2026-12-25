@@ -1,18 +1,20 @@
 ## Work ledger
 
-This project's work is tracked in Ledger (the `ledger` MCP server in ~/.codex/config.toml). It keeps references only: ticket
-ids, states and short next steps. The ticket's detail stays in the tracker.
+This project's work is tracked in Ledger (the `ledger` MCP server in ~/.codex/config.toml). It
+keeps references only: ticket ids, states and short next steps. The ticket's detail stays in the
+tracker.
 
 - At the start of a session: call `list_projects`, then `project_brief` for this project. Follow
   its standing rules, and post or settle any `unposted_decisions` first.
 - After each piece of progress, and before the session ends: call `record_handoff` with the
-  ticket id, its state (todo, started, in progress, blocked, in review, approved, merged into
-  parent, done), an `update` (one plain sentence: what changed and why it matters, as you'd say
+  ticket id, its state (__STATES__), an `update` (one plain sentence: what changed and why it matters, as you'd say
   it at standup) and the ticket's real `next_step`. Pass `title` (the tracker's short title) the
   first time you record a ticket.
 - A PR approved with checks passing: state `approved` (merge only with my OK). A PR merged into
   another ticket's branch instead of the default branch: `merged into parent` with `parent` (that
   ticket's id); it's done when the parent is.
+- A blocked ticket: state `blocked`, with `waiting_on` (a role, never a name) and `since` (when it
+  started waiting).__BLOCKER_DETAIL__
 - When I decide something that has to go on the tracker: `record_decision` in that same turn,
   then `mark_posted` once it's posted.
 - A question I should take into a conversation: `record_question`, with who to ask as a role.

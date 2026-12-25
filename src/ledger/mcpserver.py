@@ -40,6 +40,12 @@ def _client_or_all(db, client: str) -> str:
 
 def instructions() -> str:
     s = settings()
+    blocker = (
+        ", and `unblocks_when`, `meanwhile` and `ask` (what unblocks it, what's happening"
+        " meanwhile, and what to ask for at standup)"
+        if s.free_text("blockers")
+        else ""
+    )
     return f"""\
 Ledger records where each piece of work stands, so the next session can pick it up. It keeps
 references only: the ticket's detail lives in the tracker, which you read with your own tools.
@@ -66,7 +72,8 @@ it, show it, and save it with `save_session_update` once they approve.
 Hand off with `record_handoff`: the ticket (`tracker_id`, like ABC-123), its state
 ({", ".join(s.task_states)}) and a next step of at most {s.next_step_max} characters. Nothing
 else: no summaries, code, names of people, hosts, accounts or credentials. Anything that looks
-like a key, token, account number or ARN is refused and nothing is saved.
+like a key, token, account number or ARN is refused and nothing is saved. For a blocked ticket,
+also pass `waiting_on` (a role, never a name) and `since` (when it started waiting){blocker}.
 """
 
 

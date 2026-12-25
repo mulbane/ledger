@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.10
+
+- **Session notes follow your settings** (#88). The CLAUDE.md and AGENTS.md notes Ledger serves
+  (and Connect shows) list this instance's ticket states, including `needs re-approval` and
+  `waiting on PR`, and say what to pass for a blocked ticket: who it waits on and since when, and
+  what unblocks it, meanwhile and the ask if `free_text_allowed` includes `blockers`. Sessions'
+  MCP instructions say the same. Paste the notes again to pick this up.
+
 ## 0.4.9
 
 - **Standup notes grouped by where work stands, with blockers in full** (#73). The notes for

@@ -10,6 +10,7 @@ short runs nothing.
 
 from __future__ import annotations
 
+import textwrap
 from importlib.resources import files
 
 from .config import settings
@@ -18,9 +19,46 @@ from .sources import claude_code, codex
 TOOLS = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
+BLOCKER_DETAIL = (
+    "Also `unblocks_when` (exactly what unblocks it), `meanwhile` (what's happening meanwhile) and"
+    " `ask` (what to ask for at standup, if anything)."
+)
+
+
 def snippet(name: str) -> str:
-    """`CLAUDE.md` or `AGENTS.md`: the instructions that tell sessions to use Ledger."""
-    return (files("ledger") / "snippets" / f"{name}.snippet").read_text()
+    """`CLAUDE.md` or `AGENTS.md`: the instructions that tell sessions to use Ledger, filled in
+    from the settings: this instance's ticket states, and the blocker details it keeps."""
+    s = settings()
+    text = (files("ledger") / "snippets" / f"{name}.snippet").read_text()
+    detail = f" {BLOCKER_DETAIL}" if s.free_text("blockers") else ""
+    return _wrap(
+        text.replace("__STATES__", ", ".join(s.task_states)).replace("__BLOCKER_DETAIL__", detail)
+    )
+
+
+def _wrap(text: str, width: int = 100) -> str:
+    """Rewrap each bullet (a "- " line and the indented lines under it) to `width`, so a list
+    filled in from the settings reads like the rest."""
+    blocks: list[list[str]] = []
+    for line in text.split("\n"):
+        if line.startswith("  ") and blocks and blocks[-1][0].startswith("- "):
+            blocks[-1].append(line)
+        else:
+            blocks.append([line])
+    lines: list[str] = []
+    for b in blocks:
+        if not b[0].startswith("- "):
+            lines += b
+            continue
+        lines += textwrap.wrap(
+            " ".join(x.strip() for x in b)[2:],
+            width,
+            initial_indent="- ",
+            subsequent_indent="  ",
+            break_on_hyphens=False,
+            break_long_words=False,
+        )
+    return "\n".join(lines)
 
 
 def _sq(text: str) -> str:

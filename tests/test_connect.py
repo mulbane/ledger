@@ -150,6 +150,34 @@ def test_the_scripts_are_served_without_sign_in_and_hold_no_token(anonymous):
     assert anonymous.get("/connect", follow_redirects=False).status_code == 302
 
 
+def test_session_notes_follow_the_states_and_blocker_details_allowed(anonymous, s, monkeypatch):
+    from ledger import connect, mcpserver
+
+    def notes():
+        served = {n: anonymous.get(f"/connect/{n}.md.snippet").text for n in ("CLAUDE", "AGENTS")}
+        scripts = (connect.claude_code_script(), connect.codex_script())
+        return served, scripts, mcpserver.instructions()
+
+    served, scripts, instructions = notes()
+    for text in (*served.values(), instructions):
+        flat = " ".join(text.split())
+        assert ", ".join(s.task_states) in flat, "every state, in order"
+        assert "`waiting_on`" in text and "`since`" in text
+        assert "`unblocks_when`" not in text, "blocker prose is off by default"
+    for text in served.values():
+        assert "__" not in text, "every placeholder is filled in"
+        assert all(len(line) <= 100 for line in text.splitlines()), "it wraps like the rest"
+    assert served["CLAUDE"].rstrip() in scripts[0] and served["AGENTS"].rstrip() in scripts[1]
+
+    monkeypatch.setattr(s, "task_states", ["queued", "on hold", "shipped"])
+    monkeypatch.setattr(s, "free_text_allowed", [*s.free_text_allowed, "blockers"])
+    served, _, instructions = notes()
+    for text in (*served.values(), instructions):
+        flat = " ".join(text.split())
+        assert "queued, on hold, shipped" in flat and "in review" not in flat
+        assert "`unblocks_when`" in text and "`meanwhile`" in text and "`ask`" in text
+
+
 def test_first_run_setup_says_where_the_code_is(anonymous):
     page = anonymous.get("/setup").text
     assert "docker logs ledger" in page and "ledger serve" in page
