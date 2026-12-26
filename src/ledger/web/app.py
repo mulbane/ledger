@@ -1289,6 +1289,24 @@ async def time_entered(request: Request, day: str):
     return RedirectResponse(f"/time/{d}?" + urlencode({"client": client, "note": note}), 303)
 
 
+@app.post("/time/{day}/keep")
+async def time_keep_entered(request: Request, day: str):
+    """A day shown as changed since it was entered: keep it as it was entered."""
+    who = auth.actor(request)
+    f = await _form(request)
+    d = _day(day)
+    client = (f.get("client") or "").strip()
+    try:
+        with session() as db:
+            timetrack.keep_entered(
+                db, service.client_name(db, client), d, source=f"board:{who}"[:50]
+            )
+        note = "Kept as it was entered."
+    except (service.WriteRefused, LookupError) as e:
+        note = str(e)
+    return RedirectResponse(f"/time/{d}?" + urlencode({"client": client, "note": note}), 303)
+
+
 @app.post("/time/{day}/entries")
 async def time_add(request: Request, day: str):
     """Add time by hand (a meeting), or correct a block: the entry wins over computed time

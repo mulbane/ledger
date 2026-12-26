@@ -4,6 +4,16 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.12
+
+- **A change of rounding isn't a change of work** (#91). An entered day also remembers the work
+  it was made from (the exact time, before rounding), and shows as changed since entered only
+  when that work changes, not when an upgrade or a new rounding mode splits the same work into
+  different rows. A changed day says which rows aren't as they were entered, and **Keep as
+  entered** (`mark_entered` with `keep_as_entered` for sessions) leaves what's in the tracker as
+  it is. Days entered before this may show as changed once; keep them as entered. Adds a column
+  to entered days (runs on start).
+
 ## 0.4.11
 
 - **Days not entered stay in view** (#87). With `unentered_days` set, days with time that aren't

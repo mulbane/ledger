@@ -491,7 +491,8 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
         "corrections": checks,
         "imported": sum(1 for e in events if e.source == "import" and e.project_id in ids),
         "tracker": _tracker(db, client),
-        "entered": entered_status(db, client, d, rows)
+        "work_hash": work_hash(exact_rows),
+        "entered": entered_status(db, client, d, rows, work_hash(exact_rows))
         if client != ALL and _tracker(db, client)["name"]
         else None,
         "by_client": _by_client(rows),
@@ -979,6 +980,12 @@ def assign(db: Session, folder: str, project: str) -> int:
 # ---- entered into a time tracker -----------------------------------------------------------
 
 
+def work_hash(exact_rows: list[dict]) -> str:
+    """The work a day is made from: its exact pieces before rounding. Unchanged, the day's work
+    is unchanged, whatever the rounding (its mode, or its rules in a later release) does now."""
+    return rows_hash(sorted(exact_rows, key=lambda r: (r["start"], r["end"])))
+
+
 def rows_hash(rows: list[dict]) -> str:
     text = "|".join(
         f"{r['start'].isoformat()},{r['end'].isoformat()},{r['project']},{r['tracker_id']},"
@@ -1045,7 +1052,9 @@ def _tracker(db: Session, client: str | None) -> dict:
     return tracker.get(db, client) if client and client != ALL else {"name": ""}
 
 
-def entered_status(db: Session, client: str | None, d: date, rows: list[dict]) -> dict | None:
+def entered_status(
+    db: Session, client: str | None, d: date, rows: list[dict], work: str | None = None
+) -> dict | None:
     t = db.scalar(
         select(EnteredDay).where(EnteredDay.client == (client or ""), EnteredDay.day == d)
     )
@@ -1056,14 +1065,30 @@ def entered_status(db: Session, client: str | None, d: date, rows: list[dict]) -
     for e in json.loads(t.entries) if t.entries else []:
         s, en = datetime.fromisoformat(e["start"]), datetime.fromisoformat(e["end"])
         entries.append({**e, "start": s.astimezone(tz), "end": en.astimezone(tz)})
+    # A day copied from the tracker is what the tracker says; Ledger's record is evidence. A
+    # day entered from Ledger's rows changed only if its work did: the same work rounded anew
+    # (a new rounding mode, or a release that rounds differently) isn't a change.
+    changed = (
+        not t.from_tracker
+        and t.rows_hash != rows_hash(rows)
+        and not (t.work_hash and work and t.work_hash == work)
+    )
+    went = {(e["start"], e["end"]) for e in entries}
     return {
         "entered_at": t.entered_at,
         "by": t.entered_by,
         "minutes": t.minutes,
         "entries": entries,
         "from_tracker": bool(t.from_tracker),
-        # A day copied from the tracker is what the tracker says; Ledger's record is evidence.
-        "changed": (not t.from_tracker) and t.rows_hash != rows_hash(rows),
+        "changed": changed,
+        # Ledger's rows now that aren't what went in, to say what changed.
+        "differs": [
+            {"start": r["start"].astimezone(tz), "end": r["end"].astimezone(tz)}
+            for r in rows
+            if (r["start"].astimezone(tz), r["end"].astimezone(tz)) not in went
+        ]
+        if changed
+        else [],
     }
 
 
@@ -1172,12 +1197,29 @@ def mark_entered(
         db.add(t)
     if not from_tracker:
         t.minutes, t.rows_hash, t.from_tracker = view["minutes"], rows_hash(view["rows"]), False
+        t.work_hash = view["work_hash"]
     else:
         t.minutes = sum(e["minutes"] for e in copied)
-        t.rows_hash, t.from_tracker = "", True
+        t.rows_hash, t.from_tracker, t.work_hash = "", True, None
     t.entries = json.dumps(copied)
     t.entered_by, t.entered_at = source, datetime.now(UTC)
     log(db, source, "entered", None, f"{client} {d}")
+    return t
+
+
+def keep_entered(db: Session, client: str, d: date, *, source: str) -> EnteredDay:
+    """A day shown as changed since it was entered, kept as it was entered: what's in the
+    tracker stands, and the work as it is now counts as what it was made from. Nothing in the
+    tracker's copy changes; the day stops showing as changed until its work changes again."""
+    if client == ALL:
+        raise WriteRefused("Keep one client's day at a time: name the client.")
+    t = db.scalar(select(EnteredDay).where(EnteredDay.client == client, EnteredDay.day == d))
+    if t is None:
+        raise WriteRefused(f"{d} isn't entered for {client} yet: mark it as entered instead.")
+    if not t.from_tracker:
+        check_cap(db, source)
+        t.work_hash = day_own(db, client, d)["work_hash"]
+        log(db, source, "kept as entered", None, f"{client} {d}")
     return t
 
 

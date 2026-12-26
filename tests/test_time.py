@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from ledger import service, timetrack, tokens, work
 from ledger.db import session
-from ledger.models import ActivityEvent
+from ledger.models import ActivityEvent, EnteredDay
 
 
 @pytest.fixture
@@ -1534,3 +1534,50 @@ def test_days_not_entered_wait_under_needs_you_until_they_are(s, board, monkeypa
     monkeypatch.setattr(s, "time_tracker", "")
     with session() as db:
         assert timetrack.unentered(db, "Acme Robotics") == [], "only clients with a tracker"
+
+
+def test_a_change_of_rounding_rules_isnt_a_change_of_work(s, board, monkeypatch):
+    """#91: an entered day remembers the work it was made from. Rows rounded differently by a
+    later release (here: the saved rows and entries made to look like an older rule's) leave it
+    as entered; a day entered before it knew its work can be kept as entered; real work still
+    shows as changed."""
+    monkeypatch.setattr(s, "time_tracker", "Toggl")
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date() - timedelta(days=1)
+    t0 = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        _worked(db, t0, 0, 50, branch="feature/acme-42-retries")
+    with session() as db:
+        timetrack.mark_entered(db, "Acme Robotics", d, source="mcp", settled=True)
+
+    def older_rule(keep_work: bool):
+        """What an older release would have entered: the same work, rows split differently."""
+        with session() as db:
+            t = db.scalars(select(EnteredDay)).one()
+            went = json.loads(t.entries)
+            went[0]["end"] = (t0 + timedelta(minutes=60)).isoformat()
+            t.entries, t.rows_hash = json.dumps(went), "an older rounding"
+            if not keep_work:
+                t.work_hash = None
+
+    older_rule(keep_work=True)
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is False
+
+    older_rule(keep_work=False)  # entered before 0.4.12
+    with session() as db:
+        e = timetrack.day(db, "Acme Robotics", d)["entered"]
+        assert e["changed"] is True and [x["start"] for x in e["differs"]] == [t0]
+    page = board.get(f"/time/{d}?client=Acme Robotics").text
+    assert "Not as it was entered: 9:00am–" in page and "Keep as entered" in page
+    r = board.post(f"/time/{d}/keep", data={"client": "Acme Robotics"}, follow_redirects=False)
+    assert r.status_code == 303 and "Kept" in r.headers["location"]
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is False
+        assert db.scalars(select(EnteredDay)).one().entries.count("T10:00") == 1, "tracker as is"
+
+    with session() as db:  # more work on that day is a change
+        _worked(db, t0, 120, 170, branch="feature/acme-42-retries")
+    with session() as db:
+        assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is True

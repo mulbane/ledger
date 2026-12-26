@@ -289,9 +289,10 @@ class Estimate(Base):
 
 
 class EnteredDay(Base):
-    """A client's day entered into its time tracker. `rows_hash` is the day as it was entered,
-    so a later
-    change shows as "changed since it was entered"."""
+    """A client's day entered into its time tracker. `rows_hash` is the day as it was entered
+    and `work_hash` the work it was made from (the exact time, before rounding): the day shows
+    as "changed since it was entered" only once both differ, so a change of rounding isn't a
+    change of work."""
 
     __tablename__ = "entered_days"
     __table_args__ = (UniqueConstraint("client", "day"),)
@@ -301,6 +302,8 @@ class EnteredDay(Base):
     day: Mapped[date] = mapped_column(Date)
     minutes: Mapped[float] = mapped_column(Double)
     rows_hash: Mapped[str] = mapped_column(String(64))
+    # Empty for a day entered before 0.4.12 (until it's kept as entered).
+    work_hash: Mapped[str | None] = mapped_column(String(64))
     # What's in the tracker for the day, as JSON: [{start, end, minutes, project, description}].
     # Shown first for an entered day; Ledger's own record stays underneath as evidence.
     entries: Mapped[str | None] = mapped_column(Text)

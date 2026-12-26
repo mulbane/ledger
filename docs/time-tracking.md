@@ -149,8 +149,14 @@ refuses a day that still has something to settle unless you've said to enter it 
 
 **What's billed and what Ledger saw are both kept.** An entered day shows what went into the
 tracker first ("In Harvest"), with Ledger's own record folded underneath as evidence; it shows as
-**changed since entered** if you correct it afterwards. Time that may have been work but wasn't
-billed moves to a folded **Not billed** section: off the to-do list, never deleted.
+**changed since entered** if you correct it afterwards. Only a change of work counts: the same
+work rounded differently (a new rounding mode, or an upgrade that rounds differently) leaves the
+day as entered. A changed day says which of Ledger's rows aren't as they were entered; if what's
+in the tracker is right, **Keep as entered** (or a session's `mark_entered` with
+`keep_as_entered`) leaves it as it is and stops showing it as changed. Days entered before 0.4.12
+don't know their work yet, so an upgrade can still show one as changed once: keep it as entered.
+Time that may have been work but wasn't billed moves to a folded **Not billed** section: off the
+to-do list, never deleted.
 
 **A day already in the tracker** (entered before you used Ledger, or changed there since): a
 session can read the tracker's entries and call `mark_entered` with them (`entries`: start, end,

@@ -644,6 +644,7 @@ def build(*, trusted: bool = False) -> MCPServer:
         date: str,
         settled: bool = False,
         entries: list[dict] | None = None,
+        keep_as_entered: bool = False,
     ) -> str:
         """After entering a day's rows into the client's time tracker (and checking them there):
         remember it, with a copy of what went in, so the day isn't entered twice. A later change
@@ -654,9 +655,18 @@ def build(*, trusted: bool = False) -> MCPServer:
         `entries`: what the tracker has for the day when it differs from Ledger's rows (a day
         entered before Ledger knew about it, or changed in the tracker): a list of {start, end
         (ISO times with a timezone), project, description} read from the tracker. Ledger keeps
-        that copy as what was billed, and its own record as evidence; nothing else changes."""
+        that copy as what was billed, and its own record as evidence; nothing else changes.
+
+        `keep_as_entered`: for a day already entered that shows as changed since, when the user
+        says what's in the tracker is right: it stays as entered, and stops showing as changed
+        until its work changes again. Nothing is entered or copied."""
 
         def fn(db):
+            if keep_as_entered:
+                t = timetrack.keep_entered(
+                    db, service.client_name(db, client), _date.fromisoformat(date), source=SOURCE
+                )
+                return {"kept_as_entered": True, "date": t.day.isoformat()}
             t = timetrack.mark_entered(
                 db,
                 service.client_name(db, client),

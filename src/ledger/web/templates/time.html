@@ -63,6 +63,8 @@ function correct(d) {  // values arrive as data attributes: any name is safe
   <div class="section-title"><h2>Enter in {{ enter.tracker.name }}</h2><span class="why">{% if v.entered and v.entered.changed %}changed since it was entered{% else %}not entered yet{% endif %}{% if enter.tracker.where %} · {{ enter.tracker.where }}{% endif %}</span></div>
   {% for r in enter.rows %}<div class="time-row"><span class="when">{{ r.start }}–{{ r.end }}</span><span>{{ r.description }}<br><span class="kind">{{ r.tracker_project }}</span></span><span class="dur">{{ hm(r.minutes) }}</span><span></span></div>{% endfor %}
   <div class="total"><span>Total</span><span>{{ enter.total }}</span></div>
+  {% if v.entered and v.entered.changed %}<p class="why">{% if v.entered.differs %}Not as it was entered: {% for x in v.entered.differs %}{{ x.start|clock }}–{{ x.end|clock }}{{ ", " if not loop.last }}{% endfor %}. {% endif %}If what's in {{ enter.tracker.name }} is right, keep it as it was entered.</p>
+  <form method="post" action="/time/{{ v.day }}/keep" style="margin-bottom:8px"><input type="hidden" name="client" value="{{ client }}"><button type="submit" class="small">Keep as entered</button></form>{% endif %}
   <pre id="enter-rows" hidden>{% for r in enter.rows %}{{ r.start }}–{{ r.end }}  {{ r.tracker_project }}  {{ r.description }}  {{ hm(r.minutes) }}
 {% endfor %}Total  {{ enter.total }}</pre>
   <div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
