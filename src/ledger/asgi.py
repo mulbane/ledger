@@ -51,10 +51,27 @@ class SecurityHeaders:
         return await self.app(scope, receive, with_headers)
 
 
+class PageRead:
+    """A page read works out each client's day, tracker and settings once (#105): for GET and
+    HEAD. Anything written meanwhile is seen at once (see `kept`)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") not in ("GET", "HEAD"):
+            return await self.app(scope, receive, send)
+        from .kept import page_read
+
+        with page_read():
+            return await self.app(scope, receive, send)
+
+
 def create_app(with_mcp: bool | None = None):
     from .config import settings
     from .web.app import app as board
 
+    board = PageRead(board)
     if with_mcp is None:
         with_mcp = settings().serve_mcp
     if not with_mcp:

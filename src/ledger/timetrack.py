@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import settings
+from .kept import kept
 from .models import ActivityEvent, EnteredDay, Handoff, Meta, Project, TimeEntry
 from .rules import (
     Block,
@@ -37,6 +38,7 @@ from .service import (
     check_cap,
     check_text,
     log,
+    meta_value,
     projects,
     sub_clients,
     writable,
@@ -282,6 +284,11 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     """One client's own day, without the clients that are part of it: what goes into its time
     tracker. With the client's `round_carry` on, rounding leftovers from earlier days of the week
     are carried into this one."""
+    # Once per page read (#105): a week asks for each day again for every later day's carry.
+    return kept(("day", client, d, carry), lambda: _day_own(db, client, d, carry), copy=dict)
+
+
+def _day_own(db: Session, client: str | None, d: date, carry: float | None) -> dict:
     s = settings()
     start, end = day_bounds(d)
     mine = _mine(db, client)
@@ -634,8 +641,8 @@ def _dismissed_key(d: date) -> str:
 
 
 def _dismissed(db: Session, d: date) -> list[str]:
-    row = db.get(Meta, _dismissed_key(d))
-    return json.loads(row.value) if row else []
+    value = meta_value(db, _dismissed_key(d))
+    return json.loads(value) if value else []
 
 
 def _possible(db, d, events, rows, entries, names, start, end, raw=()) -> list[dict]:

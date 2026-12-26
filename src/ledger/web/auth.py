@@ -33,6 +33,7 @@ import jwt
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from .. import config, sso, users
 from ..config import settings
@@ -549,13 +550,21 @@ def signed_out():
 
 
 async def middleware(request: Request, call_next):
-    """Board pages need a signed-in user in `local` and `oidc` modes."""
-    path = request.url.path
-    if path.startswith(OPEN):  # before mode(), which can read the database (#70)
+    """Board pages need a signed-in user in `local` and `oidc` modes. The check can read the
+    database, so it runs in a worker thread: a slow query never holds up other requests (#105)."""
+    if request.url.path.startswith(OPEN):  # before mode(), which can read the database (#70)
         return await call_next(request)
+    refused = await run_in_threadpool(_gate, request)
+    return refused if refused is not None else await call_next(request)
+
+
+def _gate(request: Request):
+    """None to let the request through (with `request.state.user` set when signed in), or the
+    response that refuses it."""
+    path = request.url.path
     m = mode()
     if m == "none":
-        return await call_next(request)
+        return None
     if m == "oidc" and not configured() and not passwords_allowed():
         return _not_configured()
     who = user(request)
@@ -569,4 +578,4 @@ async def middleware(request: Request, call_next):
         target = path + (f"?{request.url.query}" if request.url.query else "")
         return RedirectResponse("/login?next=" + quote(target, safe=""), status_code=302)
     request.state.user = who
-    return await call_next(request)
+    return None

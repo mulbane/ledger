@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.21
+
+- **Pages run about half the queries** (#105). Each client's day, tracker and settings are
+  worked out once per page read, not again for every view that asks (on the demo, the week for
+  all clients went from 380 queries to about 210, and from 1,640 to about 380 with
+  `round_carry` and `unentered_days`). New indexes (migration 0013) on activity times, and on time
+  entries and handoffs by project and time. The sign-in check and the hook endpoints do their
+  database work in a worker thread, so a large import batch no longer holds up other requests.
+
 ## 0.4.20
 
 - **A parent client's Time page settles its sub-clients' time** (#104). Keep or Drop on a

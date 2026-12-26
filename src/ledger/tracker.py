@@ -35,8 +35,10 @@ def default_name() -> str:
 def get(db: Session, client: str | None) -> dict:
     """A client's tracker: {name, where, projects, description}. An empty name means time isn't
     entered anywhere for this client."""
-    row = db.get(Meta, _key(client or "")) if client else None
-    saved = json.loads(row.value) if row else {}
+    from .service import meta_value
+
+    value = meta_value(db, _key(client or "")) if client else None
+    saved = json.loads(value) if value else {}
     return {
         # A name saved empty means not entered anywhere; only one never saved is the instance's.
         "name": (saved["name"] if "name" in saved else default_name()).strip(),

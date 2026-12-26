@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from .. import (
     __version__,
@@ -1018,15 +1019,29 @@ async def question_done(request: Request, question_id: int):
 # ---- time -------------------------------------------------------------------------------
 
 
+async def _api_body(request: Request) -> object:
+    """A hook's JSON body. The hook handlers' database work (the token check too) runs in a
+    worker thread, so a large batch never holds up other requests, /healthz included (#105)."""
+    try:
+        return await request.json()
+    except ValueError:
+        raise HTTPException(400, "JSON body required") from None
+
+
+def _api_token(request: Request) -> None:
+    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
+        raise HTTPException(401, "bearer token required")
+
+
 @app.post("/api/activity")
 async def api_activity(request: Request):
     """A session's prompt or finished reply, from its hook. Needs an API token."""
-    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
-        raise HTTPException(401, "bearer token required")
-    try:
-        body = await request.json()
-    except ValueError:
-        raise HTTPException(400, "JSON body required") from None
+    await run_in_threadpool(_api_token, request)
+    body = await _api_body(request)
+    return await run_in_threadpool(_activity, request, body)
+
+
+def _activity(request: Request, body: object) -> dict:
     if not isinstance(body, dict):
         raise HTTPException(400, "JSON object required")
     with session() as db:
@@ -1047,12 +1062,12 @@ async def api_activity(request: Request):
 @app.post("/api/activity/batch")
 async def api_activity_batch(request: Request):
     """Events the importer read from session transcripts, with their own times."""
-    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
-        raise HTTPException(401, "bearer token required")
-    try:
-        body = await request.json()
-    except ValueError:
-        raise HTTPException(400, "JSON body required") from None
+    await run_in_threadpool(_api_token, request)
+    body = await _api_body(request)
+    return await run_in_threadpool(_activity_batch, request, body)
+
+
+def _activity_batch(request: Request, body: object) -> dict:
     events = body.get("events") if isinstance(body, dict) else None
     if not isinstance(events, list):
         raise HTTPException(400, "events: a list")
@@ -1067,14 +1082,14 @@ async def api_activity_batch(request: Request):
 async def api_usage_batch(request: Request):
     """Replies' token counts the importer read from session transcripts: counts and the model,
     never anything said. Needs an API token."""
+    await run_in_threadpool(_api_token, request)
+    body = await _api_body(request)
+    return await run_in_threadpool(_usage_batch, request, body)
+
+
+def _usage_batch(request: Request, body: object) -> dict:
     from .. import tokenuse
 
-    if not tokens.valid(tokens.bearer(request.headers.get("authorization"))):
-        raise HTTPException(401, "bearer token required")
-    try:
-        body = await request.json()
-    except ValueError:
-        raise HTTPException(400, "JSON body required") from None
     records = body.get("records") if isinstance(body, dict) else None
     if not isinstance(records, list):
         raise HTTPException(400, "records: a list")

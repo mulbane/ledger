@@ -9,6 +9,7 @@ from sqlalchemy import (
     Date,
     Double,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     String,
@@ -60,6 +61,7 @@ class Handoff(Base):
     """Where a ticket stands: its id, its state, and when. Prose only if the instance allows it."""
 
     __tablename__ = "handoffs"
+    __table_args__ = (Index("ix_handoffs_project_created", "project_id", "created_at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -202,7 +204,11 @@ class ActivityEvent(Base):
     only the ticket in it, or, without one, a safe label (main, dev… or "another branch")."""
 
     __tablename__ = "activity_events"
-    __table_args__ = (UniqueConstraint("session_id", "event", "at"),)
+    # Every day of time reads its events by `at`.
+    __table_args__ = (
+        UniqueConstraint("session_id", "event", "at"),
+        Index("ix_activity_events_at", "at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     at: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -250,6 +256,7 @@ class TimeEntry(Base):
     """Time entered or corrected by hand. Wherever one exists it wins over computed time."""
 
     __tablename__ = "time_entries"
+    __table_args__ = (Index("ix_time_entries_project_start", "project_id", "start"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))

@@ -150,11 +150,18 @@ STANDUP_DAYS_KEY = "standup_days"  # {client, lower-cased: ["mon", ...]}
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
+def meta_value(db: Session, key: str) -> str | None:
+    """A stored setting's text, read once per page read (#105)."""
+    from .kept import kept
+
+    return kept(("meta", key), lambda: row.value if (row := db.get(Meta, key)) else None)
+
+
 def _meta_json(db: Session, key: str) -> dict:
     import json
 
-    row = db.get(Meta, key)
-    return json.loads(row.value) if row else {}
+    value = meta_value(db, key)
+    return json.loads(value) if value else {}
 
 
 def _set_meta_json(db: Session, key: str, value: dict) -> None:
