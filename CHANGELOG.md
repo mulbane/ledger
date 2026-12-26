@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.16
+
+- **Work that runs past midnight counts on both days** (#100). A reply finishing after midnight,
+  or replies running past it, were left out of both days (a day only looked an hour back and
+  not at all ahead); now each day counts its side of midnight. With `timezone` unset, midnight
+  is UTC's. A day already entered that this changes shows as changed since entered: Keep as
+  entered settles it.
+
 ## 0.4.15
 
 - **A blocked ticket's standup draft says its blocker once** (#97). When the note already says

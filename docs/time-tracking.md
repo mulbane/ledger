@@ -12,7 +12,8 @@ name (`feature/acme-42-new-invoices` → ACME-42; a client that doesn't work in 
 that off, see [clients](clients.md#tickets-from-branch-names)).
 
 Each minute belongs to the latest prompt's ticket. A reply extends the block for as long as it
-ran, up to `max_reply_minutes` (90) from its prompt, and a gap over `idle_minutes` (20) ends it. What a long-running session does after a notification (a background task finishing,
+ran, up to `max_reply_minutes` (90) from its prompt, and a gap over `idle_minutes` (20) ends it. A
+block that runs past midnight counts up to midnight on one day and from it on the next. What a long-running session does after a notification (a background task finishing,
 another session writing) isn't counted as a reply to you. Anything you enter or correct on the Time
 page (or a session does with `correct_time`) wins where it overlaps, and not-billable stretches
 (`exclude_time`) count as nothing. A not-billable stretch wins over a correction whichever came

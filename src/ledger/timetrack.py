@@ -288,25 +288,25 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     ids = {p.id for p in mine}
     names = {p.id: p.name for p in mine}
     clients = {p.id: p.client or NO_CLIENT for p in mine}
-    events = unique_events(
+    idle, max_reply = timedelta(minutes=s.idle_minutes), timedelta(minutes=s.max_reply_minutes)
+    # A block can cross midnight (#100): its prompt before the day starts, or a reply or the next
+    # prompt after it ends. Read far enough either way to see the whole block, then clip it to the
+    # day; everything else about the day reads only the day's own events.
+    reach = max(max_reply + idle, timedelta(hours=1))
+    around = unique_events(
         db.scalars(
             select(ActivityEvent).where(
-                ActivityEvent.at >= start - timedelta(hours=1), ActivityEvent.at < end
+                ActivityEvent.at >= start - reach, ActivityEvent.at < end + reach
             )
         )
     )
+    events = [e for e in around if start - timedelta(hours=1) <= e.at < end]
     unassigned: dict[str, int] = {}
     for e in events:
         if e.project_id is None and e.at >= start:
             unassigned[e.dir] = unassigned.get(e.dir, 0) + 1
-    keyed = _keyed(events, ids, s.ticket_from_prompts)
-    raw = time_blocks(
-        keyed,
-        start,
-        end,
-        idle=timedelta(minutes=s.idle_minutes),
-        max_reply=timedelta(minutes=s.max_reply_minutes),
-    )
+    keyed = _keyed(around, ids, s.ticket_from_prompts)
+    raw = time_blocks(keyed, start, end, idle=idle, max_reply=max_reply)
     all_entries = list(
         db.scalars(
             select(TimeEntry)

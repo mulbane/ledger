@@ -1581,3 +1581,40 @@ def test_a_change_of_rounding_rules_isnt_a_change_of_work(s, board, monkeypatch)
         _worked(db, t0, 120, 170, branch="feature/acme-42-retries")
     with session() as db:
         assert timetrack.day(db, "Acme Robotics", d)["entered"]["changed"] is True
+
+
+def test_a_block_that_crosses_midnight_counts_on_both_days(s):
+    """#100: a reply finishing after midnight, or replies running past it, count up to midnight
+    on the first day and from it on the second, not on neither."""
+    tz = ZoneInfo(s.timezone)
+    day1 = datetime.now(tz).date() - timedelta(days=5)
+    day2 = day1 + timedelta(days=1)
+    night = datetime.combine(day2, datetime.min.time(), tzinfo=tz)  # the midnight between them
+
+    def events(session_id, folder, marks):
+        for minutes, kind in marks:
+            timetrack.record(
+                db,
+                dir=folder,
+                branch="feature/acme-42-x",
+                session_id=session_id,
+                event=kind,
+                at=night + timedelta(minutes=minutes),
+                source="import",
+                capped=False,
+            )
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        service.add_project(db, "mobile-app", client="Globex", dirs=["mobile-app"])
+        # One long reply: asked at 22:45, finished at 0:14 (within max_reply_minutes).
+        events("s1", "billing-api", [(-75, "prompt"), (14, "stop")])
+        # Replies every 15 minutes from 22:40 until 0:40.
+        events("s2", "mobile-app", [(-80, "prompt")] + [(m, "stop") for m in range(-65, 41, 15)])
+    with session() as db:
+        assert timetrack.day_own(db, "Acme Robotics", day1)["exact_minutes"] == 75
+        assert timetrack.day_own(db, "Acme Robotics", day2)["exact_minutes"] == 14
+        assert timetrack.day_own(db, "Globex", day1)["exact_minutes"] == 80
+        assert timetrack.day_own(db, "Globex", day2)["exact_minutes"] == 40
+        # The other day's events aren't the day's own: nothing else about it changes.
+        assert timetrack.day_own(db, "Acme Robotics", day2)["imported"] == 1
