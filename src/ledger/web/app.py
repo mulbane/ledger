@@ -278,9 +278,14 @@ def _needs_you(client: str | None = None) -> dict | None:
         (len(w["people"]), "suggested person to confirm", "suggested people to confirm"),
         (w["folders"], "folder not matched to a project", "folders not matched to a project"),
         (
-            len(w["unentered"]),
+            sum(not u["changed"] for u in w["unentered"]),
             "day not entered in your time tracker",
             "days not entered in your time tracker",
+        ),
+        (
+            sum(u["changed"] for u in w["unentered"]),
+            "day changed since it was entered in your time tracker",
+            "days changed since they were entered in your time tracker",
         ),
     ]
     says = [f"{n} {one if n == 1 else many}" for n, one, many in parts if n]

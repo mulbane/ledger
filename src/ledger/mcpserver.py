@@ -570,7 +570,8 @@ def build(*, trusted: bool = False) -> MCPServer:
         (client "all": with each client's total): each day's total, whether it was entered
         yet or changed since, and proposals waiting. `not_entered`, if this instance looks back
         (`unentered_days`): every day before today with time not in the client's tracker yet,
-        this week's and earlier ones'; check and enter those too."""
+        this week's and earlier ones', and every entered day whose work changed since
+        (`changed_since_entered`); check and enter those too."""
 
         def fn(db):
             d = _date.fromisoformat(date) if date else _today()
@@ -594,6 +595,7 @@ def build(*, trusted: bool = False) -> MCPServer:
                         "client": u["client"],
                         "date": u["day"].isoformat(),
                         "minutes": round(u["minutes"]),
+                        "changed_since_entered": u["changed"],
                     }
                     for u in timetrack.unentered(db, _client_or_all(db, client))
                 ],

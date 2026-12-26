@@ -1560,8 +1560,18 @@ def test_days_not_entered_wait_under_needs_you_until_they_are(s, board, monkeypa
     r = _rpc(board, tok, "tools/call", call)
     week = json.loads(r.json()["result"]["content"][0]["text"])
     assert week["not_entered"] == [
-        {"client": "Acme Robotics", "date": old.isoformat(), "minutes": 60},
-        {"client": "Acme Robotics", "date": recent.isoformat(), "minutes": 60},
+        {
+            "client": "Acme Robotics",
+            "date": old.isoformat(),
+            "minutes": 60,
+            "changed_since_entered": False,
+        },
+        {
+            "client": "Acme Robotics",
+            "date": recent.isoformat(),
+            "minutes": 60,
+            "changed_since_entered": False,
+        },
     ], "sessions get the same list, earlier weeks' days too"
     page = board.get("/?client=Acme Robotics").text
     assert f"/time/{old}?client=Acme%20Robotics" in page and "Not entered" in page
@@ -1574,6 +1584,56 @@ def test_days_not_entered_wait_under_needs_you_until_they_are(s, board, monkeypa
     monkeypatch.setattr(s, "time_tracker", "")
     with session() as db:
         assert timetrack.unentered(db, "Acme Robotics") == [], "only clients with a tracker"
+
+
+def test_a_day_changed_after_it_was_entered_waits_under_needs_you(s, board, monkeypatch):
+    """#106: with `unentered_days` set, an entered day whose work changes later (a late import)
+    is listed under Needs you and in `time_week`'s `not_entered` as changed since entered, even
+    after its week has gone by, until it's kept as entered; a day copied from the tracker never
+    is."""
+    from test_web import _rpc
+
+    monkeypatch.setattr(s, "time_tracker", "Toggl")
+    monkeypatch.setattr(s, "unentered_days", 14)
+    tz = ZoneInfo(s.timezone)
+    today = datetime.now(tz).date()
+    old, copied = today - timedelta(days=10), today - timedelta(days=9)
+    nine = timedelta(hours=9)
+    t0, t1 = (datetime.combine(d, datetime.min.time(), tzinfo=tz) + nine for d in (old, copied))
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
+        _worked(db, t0, 0, 60, branch="feature/acme-42-retries")
+        _worked(db, t1, 0, 60, branch="feature/acme-42-retries")
+    with session() as db:
+        timetrack.mark_entered(db, "Acme Robotics", old, source="mcp", settled=True)
+        entries = [{"start": t1.isoformat(), "end": (t1 + timedelta(hours=1)).isoformat()}]
+        timetrack.mark_entered(db, "Acme Robotics", copied, source="mcp", entries=entries)
+    with session() as db:
+        assert timetrack.unentered(db, "Acme Robotics") == []
+
+    with session() as db:  # a late import adds work to both days
+        _worked(db, t0, 120, 170, branch="feature/acme-42-retries")
+        _worked(db, t1, 120, 170, branch="feature/acme-42-retries")
+    with session() as db:
+        got = timetrack.unentered(db, "Acme Robotics")
+        assert [(u["day"], u["changed"]) for u in got] == [(old, True)], "not the copied day"
+        assert got[0]["minutes"] > 60
+        _, tok = tokens.new(db, "session")
+    call = {"name": "time_week", "arguments": {"client": "Acme Robotics"}}
+    r = _rpc(board, tok, "tools/call", call)
+    week = json.loads(r.json()["result"]["content"][0]["text"])
+    assert [(u["date"], u["changed_since_entered"]) for u in week["not_entered"]] == [
+        (old.isoformat(), True)
+    ]
+    page = board.get("/?client=Acme Robotics").text
+    assert "Changed since entered" in page and f"/time/{old}?client=Acme%20Robotics" in page
+    assert "1 day changed since it was entered in your time tracker" in page
+    assert "not entered in your time tracker" not in page
+
+    r = board.post(f"/time/{old}/keep", data={"client": "Acme Robotics"}, follow_redirects=False)
+    assert r.status_code == 303 and "Kept" in r.headers["location"]
+    with session() as db:
+        assert timetrack.unentered(db, "Acme Robotics") == [], "kept as entered: off the list"
 
 
 def test_projects_without_a_client_can_be_entered_and_a_client_can_opt_out(s, board, monkeypatch):

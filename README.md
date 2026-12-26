@@ -77,7 +77,8 @@ To try it with made-up data first: `docker exec ledger ledger seed-demo`, then s
   Ledger saw are both kept, and long stretches a session ran on its own with no prompt can be
   left for you to keep or drop (`unattended_minutes`). Rows whose prompts named other tickets
   than the branch's say so, or can take the prompts' ticket (`ticket_from_prompts`). Days not
-  entered in the tracker yet can wait under Needs you until they are (`unentered_days`). See
+  entered in the tracker yet, or changed since they were, can wait under Needs you until they
+  are (`unentered_days`). See
   [time tracking](docs/time-tracking.md).
 - **AI usage**: tokens and what they cost, per client, project and model, for any range of days, at
   API prices and as each one's share of what you pay for your subscription. See
