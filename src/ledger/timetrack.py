@@ -339,7 +339,7 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
     # Replies long after the latest prompt, with nobody asking anything: left out until kept
     # (#79). Off unless unattended_minutes is set.
     away = (
-        unattended(keyed, raw, timedelta(minutes=s.unattended_minutes))
+        unattended([e[:3] for e in keyed], raw, timedelta(minutes=s.unattended_minutes))
         if s.unattended_minutes
         else []
     )
@@ -459,7 +459,8 @@ def day_own(db: Session, client: str | None, d: date, carry: float | None = None
             ]
             r["branch"] = max(set(labels), key=labels.count) if labels else None
     possible = _possible(db, d, mine_events, rows, all_entries, names, start, end, raw)
-    possible = _unattended(db, d, keyed, away, entries + excluded, names) + possible
+    plain = [e[:3] for e in keyed]
+    possible = _unattended(db, d, plain, away, entries + excluded, names) + possible
     totals: dict[tuple, float] = {}
     untracked: dict[str, list[str]] = {}  # project -> notes of time without a ticket
     for r in rows:
@@ -707,8 +708,9 @@ def _possible(db, d, events, rows, entries, names, start, end, raw=()) -> list[d
 
 
 def _keyed(events, ids, from_prompts: bool) -> list[tuple]:
-    """Activity as (at, kind, (project, ticket)) for time_blocks. The ticket is the branch's,
-    or with `from_prompts` the one the session's prompts named (a reply goes with its prompt)."""
+    """Activity as (at, kind, (project, ticket), session) for time_blocks. The ticket is the
+    branch's, or with `from_prompts` the one the session's prompts named (a reply goes with its
+    prompt)."""
     out, named = [], {}
     for e in sorted(events, key=lambda e: e.at):
         if e.project_id not in ids:
@@ -718,7 +720,7 @@ def _keyed(events, ids, from_prompts: bool) -> list[tuple]:
             if e.event == "prompt":
                 named[e.session_id] = e.prompt_ticket
             tid = named.get(e.session_id) or tid
-        out.append((e.at, e.event, (e.project_id, tid)))
+        out.append((e.at, e.event, (e.project_id, tid), e.session_id))
     return out
 
 

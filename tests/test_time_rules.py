@@ -435,3 +435,29 @@ def test_unattended_is_what_runs_past_the_limit_after_each_prompt():
     assert [(b.start, b.end) for b in away] == [
         (t + timedelta(minutes=30), t + timedelta(minutes=60))
     ]
+
+
+def test_parallel_sessions_dont_cut_each_others_long_replies():
+    """#101: session A asks at 14:00 and its reply finishes at 15:00; session B does a quick
+    turn at 14:02. A's hour still counts, B has its minute, and each minute counts once."""
+
+    def spans(events):
+        return [(b.key, b.start, b.end) for b in time_blocks(events, *DAY)]
+
+    a = [(m(0), "prompt", A, "a"), (m(60), "stop", A, "a")]
+    assert spans(a) == [(A, m(0), m(60))]
+    b = [(m(2), "prompt", B, "b"), (m(3), "stop", B, "b")]
+    assert spans(a + b) == [(A, m(0), m(2)), (B, m(2), m(3)), (A, m(3), m(60))]
+    # The same ticket in both: one block, the hour once.
+    same = [(m(2), "prompt", A, "b"), (m(3), "stop", A, "b")]
+    assert spans(a + same) == [(A, m(0), m(60))]
+    # One after the other, within idle_minutes: the gap counts, as a switch within one does.
+    later = [(m(70), "prompt", B, "b"), (m(80), "stop", B, "b")]
+    assert spans(a + later) == [(A, m(0), m(70)), (B, m(70), m(80))]
+    # A prompt nothing answered, then another session's prompt within idle_minutes: the time
+    # between counts, as it did before sessions were told apart.
+    dropped = [(m(0), "prompt", A, "a"), (m(15), "prompt", B, "b"), (m(16), "stop", B, "b")]
+    assert spans(dropped) == [(A, m(0), m(15)), (B, m(15), m(16))]
+    # Without sessions (or with one) nothing changes: B's turn ends A's block, as before.
+    plain = [e[:3] for e in a + b]
+    assert spans(plain) == [(A, m(0), m(2)), (B, m(2), m(3))]

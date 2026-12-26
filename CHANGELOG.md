@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.17
+
+- **Sessions running side by side no longer cut each other's time** (#101). Time was worked out
+  as one stream, so a quick turn in another session ended a long reply's block, and the rest of
+  that reply wasn't counted. Each session's time is now worked out on its own; where sessions
+  overlap, each minute goes to the latest prompt and counts once, and switching between
+  sessions within `idle_minutes` counts as before. Days with parallel sessions can gain time; a
+  day already entered that this changes shows as changed since entered.
+
 ## 0.4.16
 
 - **Work that runs past midnight counts on both days** (#100). A reply finishing after midnight,

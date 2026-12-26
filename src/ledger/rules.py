@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import pairwise
 
 # ---- tickets and states -----------------------------------------------------------------
 
@@ -113,11 +114,33 @@ def time_blocks(
     (project, ticket); a reply extends the block but never changes it, however long the session
     worked on it, up to `max_reply` after the prompt (a turn left waiting overnight, say on a
     permission prompt, isn't a day's work); a gap longer than `idle` after a reply ends the
-    block at that reply. Blocks are
-    clipped to [day_start, day_end). `events`: (at, kind, key) in any order, kind "prompt" or
-    "stop"."""
-    out: list[Block] = []
+    block at that reply. Blocks are clipped to [day_start, day_end).
+
+    `events`: (at, kind, key) or (at, kind, key, session) in any order, kind "prompt" or "stop".
+    Each session's events make blocks on their own, so one session's quick turn doesn't end
+    another's long reply (#101). Where sessions' blocks overlap, each minute goes to the one
+    whose latest prompt is latest, so it counts once; a gap of at most `idle` between two
+    sessions' blocks counts, as the time up to a switch does within one."""
+    by_session: dict = {}
+    for e in events:
+        by_session.setdefault(e[3] if len(e) > 3 else None, []).append(e[:3])
+    if len(by_session) > 1:
+        out = _across_sessions(by_session, idle, max_reply)
+    else:
+        out = [b for b, _ in _session_blocks(next(iter(by_session.values()), []), idle, max_reply)]
+    clipped = []
+    for b in out:
+        s, e = max(b.start, day_start), min(b.end, day_end)
+        if e > s:
+            clipped.append(Block(b.key, s, e))
+    return clipped
+
+
+def _session_blocks(events, idle: timedelta, max_reply: timedelta) -> list[tuple[Block, list]]:
+    """One session's blocks, unclipped, each with the times of its prompts."""
+    out: list[tuple[Block, list]] = []
     cur: Block | None = None
+    prompts: list = []
     key = None
     waiting = False  # a prompt is out and its reply hasn't finished: that's work, not idle
     asked = None  # when that prompt was sent
@@ -128,33 +151,71 @@ def time_blocks(
             if cur and (at - cur.end > idle or k != cur.key):
                 if at - cur.end <= idle:
                     cur.end = at  # switching straight to other work: the time up to it counts
-                out.append(cur)
+                out.append((cur, prompts))
                 cur = None
             key = k
             if cur is None:
-                cur = Block(key, at, at)
+                cur, prompts = Block(key, at, at), [at]
             else:
                 cur.end = at
+                prompts.append(at)
             waiting, asked = True, at
         else:  # a reply finishing: extends the block it belongs to, however long it took
             if cur and waiting and at - asked > max_reply:
                 cur.end = max(cur.end, asked + max_reply)
-                out.append(cur)
+                out.append((cur, prompts))
                 cur = None
             elif cur and (waiting or at - cur.end <= idle):
                 cur.end = at
             elif cur:
-                out.append(cur)
+                out.append((cur, prompts))
                 cur = None
             waiting = False
     if cur:
-        out.append(cur)
-    clipped = []
-    for b in out:
-        s, e = max(b.start, day_start), min(b.end, day_end)
-        if e > s:
-            clipped.append(Block(b.key, s, e))
-    return clipped
+        out.append((cur, prompts))
+    return out
+
+
+def _across_sessions(by_session: dict, idle: timedelta, max_reply: timedelta) -> list[Block]:
+    """Several sessions' blocks as one timeline: each minute once, to the block whose latest
+    prompt is latest; a gap of at most `idle` between different sessions' blocks counts."""
+    pieces = [
+        (b, ps, str(sid))
+        for sid, evs in by_session.items()
+        for b, ps in _session_blocks(evs, idle, max_reply)
+    ]
+    edges = sorted({t for b, ps, _ in pieces for t in (b.start, b.end, *ps)})
+    spans: list[list] = []  # [key, start, end, session]
+    for a, z in pairwise(edges):
+        live = [
+            (max(p for p in ps if p <= a), sid, b.key)
+            for b, ps, sid in pieces
+            if b.start <= a and z <= b.end
+        ]
+        if not live:
+            continue
+        _, sid, key = max(live, key=lambda x: (x[0], x[1]))
+        if spans and spans[-1][0] == key and spans[-1][2] == a:
+            spans[-1][2], spans[-1][3] = z, sid
+        else:
+            spans.append([key, a, z, sid])
+    # A prompt nothing answered is a block of no length: it still counts toward a switch, so the
+    # time from it to another session's next prompt within `idle` counts, as it did in one.
+    for b, _, sid in pieces:
+        if b.start == b.end and not any(x[1] <= b.start < x[2] for x in spans):
+            spans.append([b.key, b.start, b.end, sid])
+    spans.sort(key=lambda x: (x[1], x[2]))
+    out: list[Block] = []
+    last_sid = None
+    for key, a, z, sid in spans:
+        if out and last_sid != sid and timedelta(0) <= a - out[-1].end <= idle:
+            out[-1].end = a  # switching sessions: the time up to the next one counts
+        if out and out[-1].key == key and out[-1].end >= a:
+            out[-1].end = max(out[-1].end, z)
+        else:
+            out.append(Block(key, a, z))
+        last_sid = sid
+    return [b for b in out if b.end > b.start]
 
 
 def unattended(events, blocks, after: timedelta) -> list[Block]:
