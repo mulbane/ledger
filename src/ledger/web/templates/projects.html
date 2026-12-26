@@ -12,7 +12,7 @@
     <div>
       <a class="name" href="/projects/{{ p.name|urlencode }}">{{ p.name }}</a>{% if p.client and p.client != client %} <span class="why">↳ {{ p.client }}</span>{% endif %}{% if p.status != "active" %} <span class="why">· {{ p.status }}</span>{% endif %}
       {% if p.next_step %}<div class="why">Next: {{ p.next_step }}</div>{% endif %}
-      {% if r.open %}<div class="tix">{% for t in r.open %}<span><span class="tid">{{ t.tracker_id }}</span> <span class="st {{ t.state|replace(' ', '-') }}">{{ t.state }}</span></span>{% endfor %}</div>{% endif %}
+      {% if r.open %}<div class="tix">{% for t in r.open %}<span><span class="tid">{{ t.tracker_id }}</span> <span class="st {{ t.state|stclass }}">{{ t.state }}</span></span>{% endfor %}</div>{% endif %}
     </div>
     <div class="meta why" style="text-align:right">{% if r.touched %}touched {{ r.touched|ago(now) }} ago{% else %}not started{% endif %}{% if r.done %}<br>{{ r.done }} done{% endif %}{% if r.decisions %}<br><strong>{{ r.decisions }} decision{{ "s" if r.decisions != 1 }} to post</strong>{% endif %}</div>
   </div>

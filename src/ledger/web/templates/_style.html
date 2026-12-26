@@ -1,6 +1,6 @@
-  .st { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:10px; white-space:nowrap; }
+  .st { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:10px; white-space:nowrap; background:var(--rail); color:var(--muted); }
   .st.blocked { background:var(--bad-soft); color:var(--bad); }
-  .st.in-review { background:var(--q-soft); color:var(--q); }
+  .st.in-review, .st.needs-re-approval, .st.waiting-on-pr { background:var(--q-soft); color:var(--q); }
   .st.in-progress { background:var(--accent-soft); color:var(--accent); }
   .st.started { background:var(--rail); color:var(--muted); }
   .st.done { background:var(--ok-soft); color:var(--ok); }

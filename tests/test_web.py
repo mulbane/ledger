@@ -5,9 +5,12 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
+
 from ledger import config, service, tokens, work
 from ledger.config import settings
 from ledger.db import session
+from ledger.models import ApiToken
 
 
 def test_projects_pages_and_the_owners_settings_form(board, stranger):
@@ -958,3 +961,36 @@ def test_favicon_dot_only_while_something_needs_you(board):
         service.add_project(db, "billing-api", client="Acme Robotics", dirs=["billing-api"])
         work.record_decision(db, "billing-api", tracker_id="ACME-9", text="Ship it", source="mcp")
     assert 'href="/favicon.svg?dot=1"' in board.get("/").text
+
+
+def test_every_ticket_state_has_a_badge_colour():
+    """#94: every default state has its own badge style; a state's class is lower case, so
+    "waiting on PR" is `waiting-on-pr`."""
+    import re
+    from importlib.resources import files
+
+    from ledger.web.app import _state_class
+
+    css = (files("ledger") / "web" / "templates" / "_style.html").read_text()
+    styled = set(re.findall(r"\.st\.([a-z-]+)", css))
+    assert _state_class("waiting on PR") == "waiting-on-pr"
+    assert _state_class("Needs  re-approval") == "needs-re-approval"
+    assert {_state_class(x) for x in settings().task_states} <= styled
+
+
+def test_a_token_made_elsewhere_shows_only_its_first_four_characters(s, board, monkeypatch):
+    """#95: Ledger's own tokens show `ldg_` and 6 characters; one set by LEDGER_API_TOKEN (any
+    string, all of it secret) shows only its first 4, on Settings and once adopted."""
+    boot = "abcdefghij-made-elsewhere-0123456789"
+    monkeypatch.setattr(s, "api_token", boot)
+    page = board.get("/settings").text
+    assert "<code>abcd…</code>" in page and "abcdefghij" not in page
+    with session() as db:
+        row = tokens.adopt(db, boot, "laptop")
+        _, mine = tokens.new(db, "desk")
+        assert row.prefix == "abcd"
+    with session() as db:  # adopted before 0.4.13, with 10 characters kept
+        db.scalars(select(ApiToken).where(ApiToken.name == "laptop")).one().prefix = boot[:10]
+    page = board.get("/settings").text
+    assert "<code>abcd…</code>" in page and "abcdefghij" not in page
+    assert f"<code>{mine[:10]}…</code>" in page

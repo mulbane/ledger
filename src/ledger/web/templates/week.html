@@ -4,7 +4,7 @@
 {% macro usd(x) %}${{ "{:,.2f}".format(x) }}{% endmacro %}
 {% macro nums(x) %}<span class="nums">{% if x.minutes %}<b>{{ hm(x.minutes) }}</b>{% endif %}{% if x.usage.replies %}<b>{{ usd(x.usage.api_usd) }} API</b>{% if w.subscription %}<b>{{ usd(x.usage.share_usd) }} yours</b>{% endif %}{% endif %}</span>{% endmacro %}
 {% macro daylinks(days, c) %}{% for d in days %}<a href="/time/{{ d }}?client={{ c|urlencode }}">{{ d.strftime("%a") }}</a>{{ ", " if not loop.last }}{% endfor %}{% endmacro %}
-{% macro ticket(t) %}<div class="t"><span class="tid">{{ t.tracker_id }}</span><div>{{ t.title or "" }}{% if t.state %} <span class="st {{ t.state|replace(' ', '-') }}">{{ t.state }}</span>{% endif %}{% if t.latest %}<div class="why">{{ t.latest }}</div>{% endif %}</div><b>{{ hm(t.minutes) if t.minutes else "–" }}</b></div>{% endmacro %}
+{% macro ticket(t) %}<div class="t"><span class="tid">{{ t.tracker_id }}</span><div>{{ t.title or "" }}{% if t.state %} <span class="st {{ t.state|stclass }}">{{ t.state }}</span>{% endif %}{% if t.latest %}<div class="why">{{ t.latest }}</div>{% endif %}</div><b>{{ hm(t.minutes) if t.minutes else "–" }}</b></div>{% endmacro %}
 {% set q = "client=" ~ (client|urlencode if client else "") %}
 {% block style %}
   .days { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:8px; margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }

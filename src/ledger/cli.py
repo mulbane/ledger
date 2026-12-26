@@ -503,7 +503,7 @@ def token_list():
         for t in tokens.listing(db):
             state = f"revoked {t.revoked_at:%Y-%m-%d}" if t.revoked_at else "active"
             used = f"{t.last_used_at:%Y-%m-%d %H:%M}" if t.last_used_at else "never"
-            typer.echo(f"#{t.id}  {t.prefix}…  {t.name}  {state}  last used {used}")
+            typer.echo(f"#{t.id}  {tokens.shown(t.prefix)}…  {t.name}  {state}  last used {used}")
 
 
 @token_app.command("revoke")

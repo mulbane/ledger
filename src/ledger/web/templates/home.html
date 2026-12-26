@@ -31,7 +31,7 @@
     {% if past.tickets or past.notes %}<section class="card">
       <div class="section-title"><h2>What moved</h2><span class="count">{{ past.moved|length }}</span></div>
       {% if past.moved %}<div class="rows">{% for m in past.moved %}
-        <div class="row"><span class="tid">{{ m.tracker_id }}</span><span>{% if m.title %}{{ m.title }} {% endif %}<span class="st {{ m.state|replace(' ', '-') }}">{{ m.state }}</span>{% if (past.moved|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ m.project }}</span>{% endif %}</span><span class="meta">{{ m.at|clock }}</span></div>
+        <div class="row"><span class="tid">{{ m.tracker_id }}</span><span>{% if m.title %}{{ m.title }} {% endif %}<span class="st {{ m.state|stclass }}">{{ m.state }}</span>{% if (past.moved|map(attribute="project")|unique|list|length) > 1 %} <span class="why">{{ m.project }}</span>{% endif %}</span><span class="meta">{{ m.at|clock }}</span></div>
       {% endfor %}</div>{% else %}<p class="why">No ticket moved this day.</p>{% endif %}
     </section>
     <section class="card">
@@ -85,7 +85,7 @@
       <div class="section-title"><h2>Next</h2><span class="count">{{ c.focus|length }}</span></div>
       {% if c.focus %}<div class="rows">{% for t in c.focus %}
         <div class="row"><span class="tid">{{ t.tracker_id or "" }}</span>
-          <span>{% if t.href %}<a href="{{ t.href }}">{{ t.title }}</a><br>{% elif t.title %}{{ t.title }}<br>{% endif %}<span class="what">{{ t.what }}</span>{% if t.state %} <span class="st {{ t.state|replace(' ', '-') }}">{% if t.state == "todo" %}up next{% elif t.state == "merged into parent" and t.parent %}merged into {{ t.parent }}{% else %}{{ t.state }}{% endif %}</span>{% endif %}{% if client == ALL %} <span class="why">{{ t.project }}</span>{% endif %}
+          <span>{% if t.href %}<a href="{{ t.href }}">{{ t.title }}</a><br>{% elif t.title %}{{ t.title }}<br>{% endif %}<span class="what">{{ t.what }}</span>{% if t.state %} <span class="st {{ t.state|stclass }}">{% if t.state == "todo" %}up next{% elif t.state == "merged into parent" and t.parent %}merged into {{ t.parent }}{% else %}{{ t.state }}{% endif %}</span>{% endif %}{% if client == ALL %} <span class="why">{{ t.project }}</span>{% endif %}
             {% if t.asks %}<details class="qs"><summary class="why">{{ t.asks|length }} question{{ "s" if t.asks|length != 1 }} to take in</summary>
               {% for q in t.asks %}{% include "_question.html" %}{% endfor %}</details>{% endif %}</span>
           <span class="meta">{{ t.since|ago(now) }}</span></div>

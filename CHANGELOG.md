@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.13
+
+- **Every ticket state has a badge colour** (#94). `needs re-approval` and `waiting on PR` take
+  the colour of `in review` (each waits on someone else), a state's capitals no longer matter,
+  and an instance's own states get a neutral badge.
+- **Less of a token made elsewhere on the board** (#95). A token set by `LEDGER_API_TOKEN` (or
+  adopted from it) shows only its first 4 characters on Settings and in `ledger token list`;
+  Ledger's own `ldg_` tokens show as before.
+
 ## 0.4.12
 
 - **A change of rounding isn't a change of work** (#91). An entered day also remembers the work

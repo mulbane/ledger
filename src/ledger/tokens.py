@@ -21,13 +21,21 @@ from .models import ApiToken
 PREFIX = "ldg_"
 
 
+def shown(token: str) -> str:
+    """As much of a token as the board shows: Ledger's own (`ldg_` and 6 random characters), or
+    the first 4 characters of one made elsewhere (all of it secret), enough to tell them apart."""
+    return token[:10] if token.startswith(PREFIX) else token[:4]
+
+
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 def new(db: Session, name: str) -> tuple[ApiToken, str]:
     token = PREFIX + secrets.token_urlsafe(32)
-    row = ApiToken(name=(name or "token").strip()[:100], prefix=token[:10], token_hash=_hash(token))
+    row = ApiToken(
+        name=(name or "token").strip()[:100], prefix=shown(token), token_hash=_hash(token)
+    )
     db.add(row)
     db.flush()
     return row, token
@@ -51,7 +59,7 @@ def bootstrap() -> dict | None:
     boot = settings().api_token
     if not boot:
         return None
-    return {"prefix": boot[:10], "adopted": _adopted(boot)}
+    return {"prefix": shown(boot), "adopted": _adopted(boot)}
 
 
 def _adopted(token: str) -> bool:
@@ -69,7 +77,9 @@ def adopt(db: Session, token: str, name: str) -> ApiToken:
         raise ValueError("That doesn't look like a token.")
     if db.scalar(select(ApiToken.id).where(ApiToken.token_hash == _hash(token))):
         raise ValueError("That token is already stored.")
-    row = ApiToken(name=(name or "token").strip()[:100], prefix=token[:10], token_hash=_hash(token))
+    row = ApiToken(
+        name=(name or "token").strip()[:100], prefix=shown(token), token_hash=_hash(token)
+    )
     db.add(row)
     return row
 

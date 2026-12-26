@@ -59,6 +59,11 @@ def _clock(when) -> str:
     return when.astimezone(_tz()).strftime("%-I:%M%p").lower()
 
 
+def _state_class(state: str | None) -> str:
+    """A ticket state as its badge's class: lower case, dashes for spaces ("waiting-on-pr")."""
+    return "-".join((state or "").lower().split())
+
+
 def _hhmm(when) -> str:
     return when.astimezone(_tz()).strftime("%H:%M")
 
@@ -78,6 +83,8 @@ def _ago(when, now=None) -> str:
 templates.env.filters["when"] = _when
 templates.env.filters["clock"] = _clock
 templates.env.filters["hhmm"] = _hhmm
+templates.env.filters["stclass"] = _state_class
+templates.env.filters["shown"] = tokens.shown
 templates.env.filters["ago"] = _ago
 templates.env.filters["short_title"] = lambda t: short_title(t, settings().title_words)
 

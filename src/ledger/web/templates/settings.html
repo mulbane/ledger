@@ -17,7 +17,7 @@
   {% if tokens %}<div style="overflow-x:auto"><table>
     <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead>
     <tbody>{% for t in tokens %}<tr>
-      <td>{{ t.name }}</td><td><code>{{ t.prefix }}…</code></td><td>{{ t.created_at|when }}</td>
+      <td>{{ t.name }}</td><td><code>{{ t.prefix|shown }}…</code></td><td>{{ t.created_at|when }}</td>
       <td>{% if t.last_used_at %}{{ t.last_used_at|when }}{% else %}<span class="why">never</span>{% endif %}</td>
       <td style="text-align:right">{% if t.revoked_at %}<span class="why">revoked {{ t.revoked_at|when }}</span>{% else %}<form method="post" action="/settings/tokens/{{ t.id }}/revoke" style="margin:0" onsubmit="return confirm('Revoke this token? Anything using it stops working.')"><button type="submit">Revoke</button></form>{% endif %}</td>
     </tr>{% endfor %}</tbody>

@@ -24,7 +24,7 @@
   <div class="section-title"><h2>Tickets</h2><span class="count">{{ tickets|length }}</span></div>
   {% if tickets %}<div class="rows">{% for t in tickets %}
     <div class="row"><span class="tid">{{ t.tracker_id }}</span>
-      <span>{% if t.title %}{{ t.title }} {% endif %}<span class="st {{ t.state|replace(' ', '-') }}">{{ t.state }}</span>
+      <span>{% if t.title %}{{ t.title }} {% endif %}<span class="st {{ t.state|stclass }}">{{ t.state }}</span>
         {% if t.history|length > 1 %}<span class="timeline">{% for h in t.history %}<span>{{ h.state }} {{ h.at|when }}</span>{% if not loop.last %}<span>→</span>{% endif %}{% endfor %}</span>{% endif %}</span>
       <span class="meta">{{ t.state }} for {{ t.since|ago(now) }}</span></div>
   {% endfor %}</div>{% else %}<p class="why">No tickets yet. Sessions add them with each handoff.</p>{% endif %}
