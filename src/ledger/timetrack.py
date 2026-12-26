@@ -796,8 +796,9 @@ def settle_possible(
             f"{key!r} isn't possible time on {d.isoformat()}: use an id time_day gave."
         )
     a, b, pid = parsed
-    mine = {p.id: p for p in _mine(db, client)}
-    if pid not in mine:
+    # The page lists the possible time of the clients inside this one too (#104).
+    shown = {p.id: p for p in mine(db, client)}
+    if pid not in shown:
         raise WriteRefused(f"{key!r} isn't {client}'s time.")
     if keep:
         ticket = tracker_id
@@ -806,7 +807,7 @@ def settle_possible(
                 if p["project_id"] == pid and p["start"] < b and a < p["end"]:
                     ticket = p["tracker_id"]
                     break
-        add_entry(db, mine[pid].name, a, b, ticket, None)
+        add_entry(db, shown[pid].name, a, b, ticket, None)
         return "kept"
     row = db.get(Meta, _dismissed_key(d))
     gone = [*_dismissed(db, d), key]
@@ -926,9 +927,12 @@ def propose(
     return t
 
 
-def exclude(db: Session, client: str, start: datetime, end: datetime, reason: str) -> TimeEntry:
+def exclude(
+    db: Session, client: str, start: datetime, end: datetime, reason: str
+) -> list[TimeEntry]:
     """Time that isn't billable: it wins over computed time like any entry, but counts as nothing
-    and is never entered into a time tracker."""
+    and is never entered into a time tracker. For a client with clients inside it, the stretch
+    isn't billable for any of them: one entry each, as each client's time is its own (#104)."""
     _aware(start, end)
     if end <= start:
         raise WriteRefused("The end must be after the start.")
@@ -936,12 +940,12 @@ def exclude(db: Session, client: str, start: datetime, end: datetime, reason: st
     if not reason:
         raise WriteRefused("Say why it isn't billable.")
     check_text("reason", reason, limit=140)
-    mine = _mine(db, client)
-    if not mine:
+    firsts = [own[0] for c in [client, *sub_clients(db, client)] if (own := _mine(db, c))]
+    if not firsts:
         raise LookupError(f"No projects for client {client!r}.")
-    t = TimeEntry(project=mine[0], note=reason, start=start, end=end, excluded=True)
-    db.add(t)
-    return t
+    out = [TimeEntry(project=p, note=reason, start=start, end=end, excluded=True) for p in firsts]
+    db.add_all(out)
+    return out
 
 
 def remove(db: Session, entry_id: int, *, source: str) -> None:

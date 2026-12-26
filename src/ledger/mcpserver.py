@@ -775,10 +775,12 @@ def build(*, trusted: bool = False) -> MCPServer:
     @server.tool(annotations=WRITE, structured_output=False)
     def exclude_time(ctx: Context, client: str, start: str, end: str, reason: str) -> str:
         """Mark a stretch (ISO times with a timezone) as not billable, with the reason: it counts
-        as nothing and is never entered into the time tracker. Only when the user asks for it."""
+        as nothing and is never entered into the time tracker. Only when the user asks for it.
+        For a client with clients inside it, the stretch isn't billable for any of them: `ids`
+        has one row per client."""
 
         def fn(db):
-            t = timetrack.exclude(
+            made = timetrack.exclude(
                 db,
                 service.time_client(db, client),
                 datetime.fromisoformat(start),
@@ -786,7 +788,8 @@ def build(*, trusted: bool = False) -> MCPServer:
                 reason,
             )
             db.flush()
-            return {"excluded": True, "id": t.id}
+            # One row per client for a client with clients inside it; remove_time takes each.
+            return {"excluded": True, "id": made[0].id, "ids": [t.id for t in made]}
 
         return run(ctx, fn)
 

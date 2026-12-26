@@ -117,3 +117,51 @@ def test_every_other_week_and_the_span_it_covers(s, board):
         assert (facts["day"], facts["until"]) == ("2026-11-30", "2026-12-14")
         assert [m["tracker_id"] for m in facts["moved"]] == ["LAB-1"]
         assert w.draft(db, "Globex Labs", date(2026, 12, 14))["since"] == "Since Mon Nov 30"
+
+
+def test_a_parent_settles_and_excludes_its_sub_clients_time(s, board):
+    """#104: on a parent's Time page, a sub-client's possible time can be kept there (and over
+    MCP with ids from time_day(parent)), and a stretch marked not billable on the parent isn't
+    billed for the sub-client either."""
+    import json
+    from zoneinfo import ZoneInfo
+
+    from ledger import tokens
+    from test_time import _session_burst
+    from test_web import _rpc
+
+    tz = ZoneInfo(s.timezone)
+    d = (datetime.now(tz) - timedelta(days=2)).date()
+    two = datetime(d.year, d.month, d.day, 14, 0, tzinfo=tz)
+    with session() as db:
+        service.add_project(db, "site", client="Initech", dirs=["site"])
+        service.add_project(db, "labs-app", client="Initech Labs", dirs=["labs-app"])
+        service.set_parent(db, "Initech Labs", "Initech", source="test")
+        _session_burst(db, d, tz, [0, 25, 50], project_dir="labs-app")
+        _session_burst(db, d, tz, [480, 505, 530], project_dir="labs-app")
+        _work(db, "labs-app", two, 60)
+        db.commit()
+        first, second = timetrack.day(db, "Initech", d)["possible"]
+        _, tok = tokens.new(db, "session")
+    r = board.post(
+        f"/time/{d}/possible",
+        data={"client": "Initech", "id": first["id"], "action": "keep"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "Kept" in r.headers["location"]
+
+    def call(name, **a):
+        r = _rpc(board, tok, "tools/call", {"name": name, "arguments": a}).json()
+        return json.loads(r["result"]["content"][0]["text"])
+
+    args = {"client": "Initech", "date": d.isoformat(), "id": second["id"], "keep": False}
+    out = call("settle_possible", **args)
+    assert "error" not in out, out
+    with session() as db:
+        assert timetrack.day(db, "Initech", d)["possible"] == []
+        before = timetrack.day(db, "Initech Labs", d)["minutes"]
+    span = {"start": two.isoformat(), "end": (two + timedelta(hours=1)).isoformat()}
+    out = call("exclude_time", client="Initech", reason="errand", **span)
+    assert out["excluded"] and len(out["ids"]) == 2, "one row for each client"
+    with session() as db:
+        assert timetrack.day(db, "Initech Labs", d)["minutes"] == before - 60

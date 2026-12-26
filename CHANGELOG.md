@@ -4,6 +4,13 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.20
+
+- **A parent client's Time page settles its sub-clients' time** (#104). Keep or Drop on a
+  sub-client's possible time there answered "isn't <parent>'s time", and a stretch marked not
+  billable on the parent still billed the sub-client's rows in it. Now both work for the clients
+  inside it; `exclude_time` returns one row id per client in `ids`.
+
 ## 0.4.19
 
 - **Projects without a client can be marked entered, and a client can opt out of the

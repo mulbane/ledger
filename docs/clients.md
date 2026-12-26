@@ -46,7 +46,9 @@ A client can be part of another: a product that started inside your company, or 
 engagements with the same consulting firm. It keeps its own chip (shown ↳ under its parent), Today,
 week, time spent and standup, and its time also counts in the parent's views, with a subtotal per
 client. One level only. Its time tracker stays its own: each client's own time is what goes into
-its tracker. `ledger client parent "Globex Labs" Globex` (leave the parent out to undo).
+its tracker. On the parent's Time page, its possible time can be kept or dropped there, and a
+stretch marked not billable is not billable for both. `ledger client parent "Globex Labs" Globex`
+(leave the parent out to undo).
 
 ## Standups
 
