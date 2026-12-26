@@ -1576,6 +1576,51 @@ def test_days_not_entered_wait_under_needs_you_until_they_are(s, board, monkeypa
         assert timetrack.unentered(db, "Acme Robotics") == [], "only clients with a tracker"
 
 
+def test_projects_without_a_client_can_be_entered_and_a_client_can_opt_out(s, board, monkeypatch):
+    """#103: with the instance's tracker set, a day of projects without a client is marked
+    entered on its page and over MCP (client "" or "No client"), and leaves Needs you; a client
+    whose tracker name is saved empty isn't entered anywhere, not sent to the instance's."""
+    from ledger import tracker
+    from test_web import _rpc
+
+    monkeypatch.setattr(s, "time_tracker", "Toggl")
+    monkeypatch.setattr(s, "unentered_days", 14)
+    tz = ZoneInfo(s.timezone)
+    today = datetime.now(tz).date()
+    days = [today - timedelta(days=n) for n in (3, 2)]
+    with session() as db:
+        service.add_project(db, "billing-api", dirs=["billing-api"])
+        for d in days:
+            at = datetime.combine(d, datetime.min.time(), tzinfo=tz) + timedelta(hours=9)
+            _worked(db, at, 0, 60, branch="feature/abc-1")
+    with session() as db:
+        assert [u["day"] for u in timetrack.unentered(db, timetrack.ALL)] == days
+        _, tok = tokens.new(db, "session")
+    page = board.get(f"/time/{days[0]}?client=No+client").text
+    assert "Enter in Toggl" in page
+    r = board.post(
+        f"/time/{days[0]}/entered",
+        data={"client": "No client", "as_is": "1"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "Marked+as+entered" in r.headers["location"]
+    args = {"client": "", "date": days[1].isoformat(), "settled": True}
+    call = {"name": "mark_entered", "arguments": args}
+    out = json.loads(_rpc(board, tok, "tools/call", call).json()["result"]["content"][0]["text"])
+    assert "error" not in out, out
+    assert "In Toggl" in board.get(f"/time/{days[1]}?client=No+client").text
+    with session() as db:
+        assert timetrack.unentered(db, timetrack.ALL) == []
+
+        service.add_project(db, "web-app", client="Acme Robotics")
+        assert tracker.get(db, "Acme Robotics")["name"] == "Toggl", "never set: the instance's"
+        tracker.save(db, "Acme Robotics", name="")
+        db.commit()
+        assert tracker.get(db, "Acme Robotics")["name"] == "", "saved empty: none"
+        tracker.save(db, "Acme Robotics", where="nowhere")
+        assert tracker.get(db, "Acme Robotics")["name"] == "", "other fields leave it"
+
+
 def test_a_change_of_rounding_rules_isnt_a_change_of_work(s, board, monkeypatch):
     """#91: an entered day remembers the work it was made from. Rows rounded differently by a
     later release (here: the saved rows and entries made to look like an older rule's) leave it

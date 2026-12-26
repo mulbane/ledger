@@ -1285,7 +1285,7 @@ async def time_entered(request: Request, day: str):
         with session() as db:
             timetrack.mark_entered(
                 db,
-                service.client_name(db, client),
+                service.time_client(db, client),
                 d,
                 source=f"board:{who}"[:50],
                 settled=bool(f.get("as_is")),
@@ -1306,7 +1306,7 @@ async def time_keep_entered(request: Request, day: str):
     try:
         with session() as db:
             timetrack.keep_entered(
-                db, service.client_name(db, client), d, source=f"board:{who}"[:50]
+                db, service.time_client(db, client), d, source=f"board:{who}"[:50]
             )
         note = "Kept as it was entered."
     except (service.WriteRefused, LookupError) as e:

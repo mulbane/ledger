@@ -35,7 +35,7 @@ def _client_or_all(db, client: str) -> str:
     (reading time only; a day is entered one client at a time)."""
     if (client or "").strip().lower() in ("all", "all clients", timetrack.ALL.lower()):
         return timetrack.ALL
-    return service.client_name(db, client)
+    return service.time_client(db, client)
 
 
 def instructions() -> str:
@@ -556,7 +556,7 @@ def build(*, trusted: bool = False) -> MCPServer:
         def fn(db):
             return timetrack.settle_day(
                 db,
-                service.client_name(db, client),
+                service.time_client(db, client),
                 _date.fromisoformat(date),
                 decisions,
                 source="mcp",
@@ -664,12 +664,12 @@ def build(*, trusted: bool = False) -> MCPServer:
         def fn(db):
             if keep_as_entered:
                 t = timetrack.keep_entered(
-                    db, service.client_name(db, client), _date.fromisoformat(date), source=SOURCE
+                    db, service.time_client(db, client), _date.fromisoformat(date), source=SOURCE
                 )
                 return {"kept_as_entered": True, "date": t.day.isoformat()}
             t = timetrack.mark_entered(
                 db,
-                service.client_name(db, client),
+                service.time_client(db, client),
                 _date.fromisoformat(date),
                 source=SOURCE,
                 settled=settled,
@@ -695,7 +695,7 @@ def build(*, trusted: bool = False) -> MCPServer:
         def fn(db):
             done = timetrack.settle_possible(
                 db,
-                service.client_name(db, client),
+                service.time_client(db, client),
                 _date.fromisoformat(date),
                 id,
                 keep,
@@ -780,7 +780,7 @@ def build(*, trusted: bool = False) -> MCPServer:
         def fn(db):
             t = timetrack.exclude(
                 db,
-                service.client_name(db, client),
+                service.time_client(db, client),
                 datetime.fromisoformat(start),
                 datetime.fromisoformat(end),
                 reason,

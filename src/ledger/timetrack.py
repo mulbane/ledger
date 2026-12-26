@@ -31,6 +31,7 @@ from .rules import (
     unattended,
 )
 from .service import (
+    NO_CLIENT,
     WriteRefused,
     branch_tickets,
     check_cap,
@@ -43,7 +44,6 @@ from .service import (
 from .service import tracker_id as _tracker_id
 from .sources.claude_code import EVENTS
 
-NO_CLIENT = "No client"
 #: Every client at once: Today, Time and the week can show all of them together (#11).
 ALL = "All clients"
 BATCH_MAX = 2000

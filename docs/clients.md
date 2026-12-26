@@ -16,7 +16,8 @@ Where the client's time goes: Toggl, Harvest, Clockify, Jira Tempo, a company ti
 nothing at all. Ledger never connects to the tracker or holds its login.
 
 - **Name** and **where the time goes** (a workspace, an account or a URL, in the tracker's own words).
-  Leave the name empty if this client's time isn't entered anywhere: its pages then just track time.
+  Leave the name empty if this client's time isn't entered anywhere: its pages then just track time,
+  even with an instance-wide `time_tracker` set.
 - **Project names in the tracker**, only where they differ from Ledger's
   (`billing-api = Billing platform`), and how each entry's **description** reads
   (`{ticket} {title}` by default; `{note}` and `{project}` work too).

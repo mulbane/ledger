@@ -38,7 +38,8 @@ def get(db: Session, client: str | None) -> dict:
     row = db.get(Meta, _key(client or "")) if client else None
     saved = json.loads(row.value) if row else {}
     return {
-        "name": (saved.get("name") or default_name()).strip(),
+        # A name saved empty means not entered anywhere; only one never saved is the instance's.
+        "name": (saved["name"] if "name" in saved else default_name()).strip(),
         "where": saved.get("where") or "",
         "projects": saved.get("projects") or {},
         "description": saved.get("description") or DEFAULT_DESCRIPTION,

@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.19
+
+- **Projects without a client can be marked entered, and a client can opt out of the
+  tracker** (#103). With `time_tracker` set, a day of projects without a client showed "Enter in
+  …" but marking it entered failed, so it waited under Needs you for good; sessions naming no
+  client got no tracker at all. Both now go by "No client". A client's tracker name saved empty
+  now stays empty (its time isn't entered anywhere) instead of falling back to `time_tracker`.
+
 ## 0.4.18
 
 - **Times without a timezone are refused** (#102). `correct_time`, `exclude_time` and

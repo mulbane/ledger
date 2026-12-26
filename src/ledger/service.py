@@ -22,6 +22,8 @@ from .rules import sensitive
 AGENT_SOURCES = {"claude-code", "codex", "mcp"}
 OWNER_ONLY_FIELDS = {"status", "priority", "rules", "client", "dirs"}
 STATUSES = ("active", "parked")
+#: Projects without a client, together: how pages and days name them.
+NO_CLIENT = "No client"
 
 
 class WriteRefused(Exception):
@@ -610,6 +612,16 @@ def client_name(db: Session, client: str) -> str:
         if (p.client or "").lower() == (client or "").strip().lower():
             return p.client
     raise LookupError(f"No projects for client {client!r}.")
+
+
+def time_client(db: Session, client: str) -> str:
+    """A client whose time is asked about, as client_name gives it; projects without a client
+    are NO_CLIENT, asked for by that name or left empty, as their Time page and days go by."""
+    if (client or "").strip().lower() in ("", NO_CLIENT.lower()) and any(
+        not p.client for p in projects(db)
+    ):
+        return NO_CLIENT
+    return client_name(db, client)
 
 
 def add_project(
