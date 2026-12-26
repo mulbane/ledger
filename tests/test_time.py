@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from ledger import service, timetrack, tokens, work
 from ledger.db import session
-from ledger.models import ActivityEvent, EnteredDay
+from ledger.models import ActivityEvent, EnteredDay, TimeEntry
 
 
 @pytest.fixture
@@ -1216,6 +1216,46 @@ def test_correct_time_tells_the_session_what_it_left_out(s, board):
     assert out["note"] == "It leaves out 09:30-10:00, marked not billable."
     with session() as db:
         assert timetrack.day(db, "Acme Robotics", d)["minutes"] == 90
+
+
+def test_times_without_a_timezone_are_refused_not_read_as_utc(s, board):
+    """A bare 09:00 would be stored as 09:00 UTC, hours off local time (or fail comparing
+    with stored times): every tool that writes time refuses it and saves nothing."""
+    from test_web import _rpc
+
+    tz = ZoneInfo(s.timezone)
+    d = datetime.now(tz).date() - timedelta(days=1)
+    nine, ten = f"{d.isoformat()}T09:00:00", f"{d.isoformat()}T10:00:00"
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        _, tok = tokens.new(db, "session")
+
+    def call(name, **a):
+        r = _rpc(board, tok, "tools/call", {"name": name, "arguments": a}).json()
+        return json.loads(r["result"]["content"][0]["text"])
+
+    span = {"start": nine, "end": ten}
+    calls = [
+        ("correct_time", {"project": "billing-api", **span, "tracker_id": "ACME-42"}),
+        ("exclude_time", {"client": "Acme Robotics", **span, "reason": "errand"}),
+        ("record_time", {"project": "billing-api", **span}),
+        *(
+            (
+                "settle_day",
+                {"client": "Acme Robotics", "date": d.isoformat(), "decisions": [x]},
+            )
+            for x in (
+                {"project": "billing-api", **span, "ticket": "ACME-42"},
+                {**span, "not_billable": "errand"},
+            )
+        ),
+    ]
+    for name, args in calls:
+        assert "need a timezone" in call(name, **args).get("error", ""), name
+    with session() as db:
+        assert db.scalars(select(TimeEntry)).all() == []
+    aware = {k: datetime.fromisoformat(v).replace(tzinfo=tz).isoformat() for k, v in span.items()}
+    assert call("exclude_time", client="Acme Robotics", **aware, reason="errand")["excluded"]
 
 
 def _worked(db, t0, start_min, end_min, branch="acme-42-retries", every=8):

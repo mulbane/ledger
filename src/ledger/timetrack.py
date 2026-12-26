@@ -820,9 +820,9 @@ def settle_possible(
 def settle_day(db: Session, client: str, d: date, decisions: list[dict], *, source: str) -> dict:
     """The day's check in one go, after the user's OK: each decision is one of
       {"possible": id, "keep": true|false, "ticket": optional}  keep or drop possible time;
-      {"project", "start", "end", "ticket"?, "note"?}            correct a stretch (ISO times);
+      {"project", "start", "end", "ticket"?, "note"?}            correct a stretch;
       {"start", "end", "not_billable": reason}                   not billable.
-    All or nothing: if one is refused, none is applied."""
+    Times are ISO with a timezone. All or nothing: if one is refused, none is applied."""
     if not decisions:
         raise WriteRefused("Nothing to settle: send the decisions.")
     done = {"kept": 0, "dropped": 0, "corrected": 0, "not_billable": 0}
@@ -870,6 +870,12 @@ def to_settle(view: dict) -> dict:
     }
 
 
+def _aware(start: datetime, end: datetime) -> None:
+    """Refuse times without a timezone: they would be read as UTC, hours off local time."""
+    if start.tzinfo is None or end.tzinfo is None:
+        raise WriteRefused("start and end need a timezone, e.g. 2026-01-15T09:30:00+00:00.")
+
+
 def add_entry(
     db: Session,
     project: str,
@@ -881,6 +887,7 @@ def add_entry(
 ) -> TimeEntry:
     """Time entered or corrected by hand. `exact`: copied from the time tracker as it is there
     (a day entered before Ledger knew about it), so its minutes are kept, never rounded."""
+    _aware(start, end)
     if end <= start:
         raise WriteRefused("The end must be after the start.")
     if end - start > timedelta(hours=12):
@@ -911,8 +918,7 @@ def propose(
 ) -> TimeEntry:
     """A session's `record_time`: time it knows of but couldn't record. A proposal, shown on the
     day page to keep or drop; it counts only once kept."""
-    if start.tzinfo is None or end.tzinfo is None:
-        raise WriteRefused("start and end need a timezone, e.g. 2026-01-15T09:30:00+00:00.")
+    _aware(start, end)
     if end > datetime.now(UTC) + timedelta(minutes=5):
         raise WriteRefused("Time can't be in the future.")
     t = add_entry(db, project, start, end, tracker_id, note)
@@ -923,6 +929,7 @@ def propose(
 def exclude(db: Session, client: str, start: datetime, end: datetime, reason: str) -> TimeEntry:
     """Time that isn't billable: it wins over computed time like any entry, but counts as nothing
     and is never entered into a time tracker."""
+    _aware(start, end)
     if end <= start:
         raise WriteRefused("The end must be after the start.")
     reason = " ".join((reason or "").split())

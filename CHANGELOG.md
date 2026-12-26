@@ -4,6 +4,12 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.18
+
+- **Times without a timezone are refused** (#102). `correct_time`, `exclude_time` and
+  `settle_day` took a bare `09:00` as 09:00 UTC, hours off local time, or failed with a
+  TypeError; now, like `record_time`, they say a timezone is needed and save nothing.
+
 ## 0.4.17
 
 - **Sessions running side by side no longer cut each other's time** (#101). Time was worked out

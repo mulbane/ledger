@@ -18,7 +18,8 @@ running side by side are worked out one by one, so a quick turn in one doesn't c
 long reply short; where they overlap, each minute goes to the latest prompt and counts once. What a long-running session does after a notification (a background task finishing,
 another session writing) isn't counted as a reply to you. Anything you enter or correct on the Time
 page (or a session does with `correct_time`) wins where it overlaps, and not-billable stretches
-(`exclude_time`) count as nothing. A not-billable stretch wins over a correction whichever came
+(`exclude_time`) count as nothing; their times need a timezone (`09:00` alone is refused,
+not read as UTC). A not-billable stretch wins over a correction whichever came
 first, so correcting a morning never bills the errand marked inside it (remove the not-billable
 stretch if it was work after all); only a day copied from the tracker keeps its minutes over an
 earlier one. When a correction bills a rounding step or more over what was worked inside it,
