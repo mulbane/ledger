@@ -28,9 +28,10 @@ PROJECTS = [
 #: What each ticket's latest handoff says changed, for the Week page and standups.
 UPDATES = {
     "ACME-38": "Removed it after 30 days with no reads.",
-    "ACME-42": "The new client is in review, behind a flag kept for one release.",
+    "ACME-42": "Approved, then changed after review: the tech lead has to approve it again.",
     "ACME-43": "Failed deliveries now retry five times. Tests are next.",
     "ACME-51": "Waiting on whether rounding follows the customer's currency.",
+    "ACME-57": "Ready; it goes up as soon as the billing API PR merges.",
     "MOB-7": "Orders open offline. How long to keep them is still open.",
     "GLX-101": "The export runs end to end every night.",
     "GLX-104": "Customers now match on email and postcode.",
@@ -42,7 +43,17 @@ TICKETS = {
         (
             "ACME-42",
             "Migrate billing to the new API and retire the old client",
-            [(4, 10, "started"), (3, 11, "in progress"), (1, 16, "in review")],
+            [
+                (4, 10, "started"),
+                (3, 11, "in progress"),
+                (2, 16, "in review"),
+                (1, 15, "needs re-approval"),
+            ],
+        ),
+        (
+            "ACME-57",
+            "Show tax lines on invoices",
+            [(2, 11, "in progress"), (1, 12, "waiting on PR")],
         ),
         ("ACME-43", "Add retries to webhook delivery", [(2, 9, "started"), (1, 10, "in progress")]),
         ("ACME-51", "Fix rounding on invoice totals", [(3, 14, "todo"), (1, 15, "blocked")]),
@@ -65,6 +76,17 @@ TICKETS = {
 }
 
 
+#: What a blocked ticket waits on, given on its latest handoff (#73).
+BLOCKERS = {
+    "ACME-51": {
+        "waiting_on": "the finance lead",
+        "unblocks_when": "The finance lead picks the customer's currency or two decimals.",
+        "meanwhile": "Webhook retries (ACME-43).",
+        "ask": "Can finance decide by Friday?",
+    },
+}
+
+
 class NotEmpty(Exception):
     pass
 
@@ -82,12 +104,13 @@ def seed(db: Session, *, force: bool = False) -> str:
     if not force and db.scalar(select(func.count(Project.id))):
         raise NotEmpty("This database already has projects; pass --force to add the demo anyway.")
     s = settings()
-    cap = s.writes_per_hour
+    cap, allowed = s.writes_per_hour, s.free_text_allowed
     s.writes_per_hour = 10**9  # the demo writes far more than an hour's cap
+    s.free_text_allowed = [*allowed, "blockers"]  # the made-up blocker says what unblocks it
     try:
         return _seed(db)
     finally:
-        s.writes_per_hour = cap
+        s.writes_per_hour, s.free_text_allowed = cap, allowed
 
 
 def _seed(db: Session) -> str:
@@ -109,6 +132,10 @@ def _seed(db: Session) -> str:
     for project, tix in TICKETS.items():
         for tid, title, steps in tix:
             for i, (days_back, hour, state) in enumerate(steps):
+                last = i == len(steps) - 1
+                blocker = BLOCKERS.get(tid, {}) if last and state == "blocked" else {}
+                if blocker:
+                    blocker = {**blocker, "since": at(days_back + 1, 14).isoformat()}
                 work.record(
                     db,
                     project,
@@ -116,8 +143,9 @@ def _seed(db: Session) -> str:
                     state=state,
                     source=SOURCE,
                     title=title if i == 0 else "",
-                    update=UPDATES.get(tid, "") if i == len(steps) - 1 else "",
+                    update=UPDATES.get(tid, "") if last else "",
                     at=at(days_back, hour),
+                    **blocker,
                 )
                 n_handoffs += 1
     db.flush()
@@ -193,6 +221,12 @@ def _seed(db: Session) -> str:
             sid = f"demo-{k}-{j}"
             t = start
             while t < start + timedelta(minutes=length):
+                # On ACME-42's branch, the first half hour's prompts were about ACME-57 (#78).
+                named = (
+                    ["ACME-57"]
+                    if branch.startswith("feature/acme-42") and t < start + timedelta(minutes=30)
+                    else None
+                )
                 for kind, when in (("prompt", t), ("stop", t + timedelta(minutes=4))):
                     if when.astimezone(UTC) < datetime.now(UTC):
                         timetrack.record(
@@ -204,6 +238,7 @@ def _seed(db: Session) -> str:
                             at=when,
                             source="import",
                             capped=False,
+                            tickets=named if kind == "prompt" else None,
                         )
                         n_events += 1
                 t += timedelta(minutes=9)
@@ -224,6 +259,23 @@ def _seed(db: Session) -> str:
                     capped=False,
                 )
                 n_events += 1
+    # One prompt in the evening, then replies that kept finishing for over an hour with no new
+    # one (a long task left running): with unattended_minutes set, it waits to be kept (#79).
+    t = at(1, 19)
+    replies = [("stop", t + timedelta(minutes=m)) for m in range(6, 71, 8)]
+    for kind, when in [("prompt", t), *replies]:
+        if when.astimezone(UTC) < datetime.now(UTC):
+            timetrack.record(
+                db,
+                dir="billing-api",
+                branch="feature/acme-43-webhook-retries",
+                session_id="demo-unattended",
+                event=kind,
+                at=when,
+                source="import",
+                capped=False,
+            )
+            n_events += 1
     db.flush()
 
     # A meeting entered by hand, a proposal waiting, and a stretch that isn't billable.
@@ -362,6 +414,21 @@ def _seed(db: Session) -> str:
         ],
     )
 
+    # Globex's day two back, entered by a session, then a call added afterwards: it shows as
+    # changed since entered, says which rows aren't as they went in, and can be kept (#91).
+    day2 = _working_days_back(today, 2)
+    b2 = datetime.combine(day2, datetime.min.time(), tzinfo=tz)
+    timetrack.mark_entered(db, "Globex", day2, source=SOURCE, settled=True)
+    db.flush()
+    timetrack.add_entry(
+        db,
+        "data-pipeline",
+        b2.replace(hour=16, minute=30),
+        b2.replace(hour=17),
+        tracker_id="GLX-101",
+        note="Export review call",
+    )
+
     # Work from before Ledger was tracking it, estimated from commit times (never billed).
     from . import spent
 
@@ -382,6 +449,7 @@ def _seed(db: Session) -> str:
     # Last working day's approved notes, for both clients.
     # Written the way a session writes them: what the day was about, then notes for questions.
     # People are named by role; Acme's people list adds the names on the board.
+    acme = work.draft(db, "Acme Robotics", yday)
     work.save_standup(
         db,
         "Acme Robotics",
@@ -395,21 +463,9 @@ def _seed(db: Session) -> str:
             "**Get the billing API PR merged, then start webhook retries.** If there's time, the "
             "offline order cache."
         ),
-        blockers=(
-            "**Invoice rounding waits on the finance lead** to choose between the customer's "
-            "currency and two decimals."
-        ),
-        details=(
-            "ACME-42 Migrate billing to the new API: in review, about 5 hours. Next: merge once "
-            "the tech lead approves. Why a flag? So the old client can come back for a "
-            "release.\n"
-            "ACME-38 Remove the legacy pricing table: done. Risk? It had no reads in 30 days.\n"
-            "ACME-51 Fix rounding on invoice totals: blocked. Waits on the finance lead's "
-            "answer.\n"
-            "MOB-7 Cache the order list for offline use: in progress. The product owner decides "
-            "how long cached orders may show.\n"
-            "Time: about 7 hours: billing API 5h, pricing table 1h, review 1h."
-        ),
+        # Blockers and notes for questions as Ledger groups them (#73): by where work stands.
+        blockers=acme["blockers"],
+        details=acme["details"],
         source=SOURCE,
     )
     work.save_standup(

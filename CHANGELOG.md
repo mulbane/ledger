@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.14
+
+- **The demo shows what's new since 0.3.6, and the screenshots are retaken** (#93). `ledger
+  seed-demo` now has a ticket waiting on re-approval and one waiting on another PR, a blocked
+  ticket that says who it waits on and what unblocks it, prompts that name another ticket, a
+  stretch of replies with no prompt, days not entered yet, and a day changed after it was
+  entered. `scripts/screenshots.sh` retakes every screenshot from that data, in containers.
+
 ## 0.4.13
 
 - **Every ticket state has a badge colour** (#94). `needs re-approval` and `waiting on PR` take

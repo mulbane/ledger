@@ -29,4 +29,7 @@ database). CI runs it.
   notice, the docs page it belongs on, and `docs/cli.md` for every command (tests check settings
   and commands). Add a line under "Unreleased" in `CHANGELOG.md`.
 - Use made-up names in examples, tests and docs (`Acme Robotics`, `billing-api`, `ACME-42`).
+- Screenshots come only from `ledger seed-demo` data. At a release, extend the demo to show
+  what's new and run `sh scripts/screenshots.sh` (Docker only: a demo server and a headless
+  browser in containers, removed afterwards); it rewrites `docs/screenshots/`.
 - By contributing you agree your contribution is licensed under the Apache License 2.0.
