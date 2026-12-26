@@ -1240,6 +1240,7 @@ def keep_entered(db: Session, client: str, d: date, *, source: str) -> EnteredDa
         check_cap(db, source)
         t.work_hash = day_own(db, client, d)["work_hash"]
         log(db, source, "kept as entered", None, f"{client} {d}")
+        _UNENTERED.clear()
     return t
 
 
@@ -1442,14 +1443,16 @@ _UNENTERED_TTL = 60.0
 
 
 def unentered(db: Session, client: str | None, today: date | None = None) -> list[dict]:
-    """Days with time that aren't in the client's time tracker yet, from `unentered_days` back
-    to yesterday, for each client with a tracker (every client for ALL; a client and the
-    clients that are part of it): `[{client, day, minutes}]`, oldest first. Today is left out
-    (it isn't over). Off (empty) while `unentered_days` is 0.
+    """Days with time that aren't in the client's time tracker yet, or that changed since they
+    were entered, from `unentered_days` back to yesterday, for each client with a tracker (every
+    client for ALL; a client and the clients that are part of it):
+    `[{client, day, minutes, changed}]`, oldest first. Today is left out (it isn't over). Off
+    (empty) while `unentered_days` is 0.
 
     It's on every page (the number beside Today), so it's kept for a minute, and found again at
-    once when a day is entered, time is added or removed, or activity arrives for those days.
-    Only days with activity or time and no entry are worked out in full."""
+    once when a day is entered or kept as entered, time is added or removed, or activity arrives
+    for those days. Only days with activity or time and no entry, and days entered from Ledger's
+    rows, are worked out in full."""
     import time
 
     n = min(settings().unentered_days, UNENTERED_MAX)
@@ -1502,17 +1505,24 @@ def unentered(db: Session, client: str | None, today: date | None = None) -> lis
             ),
         ]
         days = {(a if a.tzinfo else a.replace(tzinfo=UTC)).astimezone(tz).date() for a in at}
-        entered = set(
-            db.scalars(
-                select(EnteredDay.day).where(
+        entered = dict(
+            db.execute(
+                select(EnteredDay.day, EnteredDay.from_tracker).where(
                     EnteredDay.client == c, EnteredDay.day >= first, EnteredDay.day < today
                 )
-            )
+            ).all()
         )
-        for d in sorted(x for x in days - entered if first <= x < today):
+        for d in sorted(x for x in days - entered.keys() if first <= x < today):
             minutes = day_own(db, c, d)["minutes"]
             if minutes:
-                out.append({"client": c, "day": d, "minutes": minutes})
+                out.append({"client": c, "day": d, "minutes": minutes, "changed": False})
+        # An entered day whose work changed since (a late import, time corrected or removed)
+        # stays listed too, until it's entered again or kept as entered (#106). A day copied
+        # from the tracker is what the tracker says, so it never shows as changed.
+        for d in sorted(x for x, copied in entered.items() if not copied):
+            v = day_own(db, c, d)
+            if v["entered"] and v["entered"]["changed"]:
+                out.append({"client": c, "day": d, "minutes": v["minutes"], "changed": True})
     out.sort(key=lambda x: (x["day"], x["client"]))
     if len(_UNENTERED) > 64:
         _UNENTERED.clear()

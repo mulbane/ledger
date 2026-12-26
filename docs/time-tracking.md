@@ -78,7 +78,8 @@ drop, or move to another ticket). Say yes, or fix what's wrong, and it applies t
 changed since it was entered. With `unentered_days` set (say 14), a day with time that isn't in
 the client's tracker yet stays under **Needs you** on Today, with the count beside it, until it's
 entered, even after its week has gone by; sessions get the same list from `time_week`
-(`not_entered`). A day you won't enter leaves the list once its time is removed or marked not
+(`not_entered`). So does an entered day whose work changed since (a late import, say), as
+**Changed since entered**, until it's entered again or you **Keep as entered** on its page. A day you won't enter leaves the list once its time is removed or marked not
 billable.
 
 Time on a branch without a ticket (say `dev`) shows as **No ticket · on `dev`**. Only common base

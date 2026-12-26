@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.22
+
+- **A day changed after it was entered stays in view** (#106). With `unentered_days` set, an
+  entered day whose work changed since (a late import, time corrected or removed) is listed
+  under Needs you on Today, with its own count, and in `time_week`'s `not_entered`
+  (`changed_since_entered`), even after its week has gone by, until it's entered again or kept
+  as entered. Before, it showed only on its own week's Week page. A day copied from the tracker
+  never shows as changed.
+
 ## 0.4.21
 
 - **Pages run about half the queries** (#105). Each client's day, tracker and settings are
