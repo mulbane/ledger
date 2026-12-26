@@ -1374,6 +1374,90 @@ def _week_own(db: Session, client: str | None, monday: date) -> dict:
     }
 
 
+UNENTERED_MAX = 92
+_UNENTERED: dict[tuple, tuple[float, list[dict]]] = {}
+_UNENTERED_TTL = 60.0
+
+
+def unentered(db: Session, client: str | None, today: date | None = None) -> list[dict]:
+    """Days with time that aren't in the client's time tracker yet, from `unentered_days` back
+    to yesterday, for each client with a tracker (every client for ALL; a client and the
+    clients that are part of it): `[{client, day, minutes}]`, oldest first. Today is left out
+    (it isn't over). Off (empty) while `unentered_days` is 0.
+
+    It's on every page (the number beside Today), so it's kept for a minute, and found again at
+    once when a day is entered, time is added or removed, or activity arrives for those days.
+    Only days with activity or time and no entry are worked out in full."""
+    import time
+
+    n = min(settings().unentered_days, UNENTERED_MAX)
+    if n <= 0:
+        return []
+    tz = _tz()
+    today = today or datetime.now(tz).date()
+    first = today - timedelta(days=n)
+    start, end = day_bounds(first)[0], day_bounds(today)[0]
+    clients = [c for c in _week_clients(db, client) if c and _tracker(db, c)["name"]]
+    if not clients:
+        return []
+    key = (
+        client,
+        today,
+        n,
+        tuple(clients),
+        db.execute(select(func.count(EnteredDay.id), func.max(EnteredDay.entered_at))).one(),
+        db.scalar(
+            select(func.max(ActivityEvent.id)).where(
+                ActivityEvent.at >= start, ActivityEvent.at < end
+            )
+        ),
+        db.execute(select(func.count(TimeEntry.id), func.max(TimeEntry.id))).one(),
+    )
+    now = time.monotonic()
+    hit = _UNENTERED.get(key)
+    if hit and now - hit[0] < _UNENTERED_TTL:
+        return hit[1]
+    out = []
+    for c in clients:
+        ids = [p.id for p in _mine(db, c)]
+        if not ids:
+            continue
+        at = [
+            *db.scalars(
+                select(ActivityEvent.at).where(
+                    ActivityEvent.project_id.in_(ids),
+                    ActivityEvent.at >= start,
+                    ActivityEvent.at < end,
+                )
+            ),
+            *db.scalars(
+                select(TimeEntry.start).where(
+                    TimeEntry.project_id.in_(ids),
+                    TimeEntry.excluded.is_(False),
+                    TimeEntry.start >= start,
+                    TimeEntry.start < end,
+                )
+            ),
+        ]
+        days = {(a if a.tzinfo else a.replace(tzinfo=UTC)).astimezone(tz).date() for a in at}
+        entered = set(
+            db.scalars(
+                select(EnteredDay.day).where(
+                    EnteredDay.client == c, EnteredDay.day >= first, EnteredDay.day < today
+                )
+            )
+        )
+        for d in sorted(x for x in days - entered if first <= x < today):
+            minutes = day_own(db, c, d)["minutes"]
+            if minutes:
+                out.append({"client": c, "day": d, "minutes": minutes})
+    out.sort(key=lambda x: (x["day"], x["client"]))
+    if len(_UNENTERED) > 64:
+        _UNENTERED.clear()
+    _UNENTERED[key] = (now, out)
+    return out
+
+
 def week(db: Session, client: str | None, any_day: date) -> dict:
     """Monday to Sunday: each day's total, whether it's been entered, and totals per ticket.
     Several clients together (ALL, or a client with sub-clients) are exactly the sum of each

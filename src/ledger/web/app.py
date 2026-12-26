@@ -201,7 +201,8 @@ def _waiting(client: str | None = None) -> dict:
     one source for the number beside Today and the Needs you card, so they always agree.
     Decisions to post, time sessions suggested (and the first day with some), people sessions
     suggested, and, on All or with a single client, folders with activity in the last week that
-    match no project (and the last day with some)."""
+    match no project (and the last day with some); with `unentered_days` set, days with time
+    not entered in a client's time tracker yet."""
     from sqlalchemy import func, select
 
     from ..models import ActivityEvent, Decision, TimeEntry
@@ -243,6 +244,7 @@ def _waiting(client: str | None = None) -> dict:
             "time_day": _local_day(first, tz),
             "folders": folders,
             "folder_day": _local_day(last, tz),
+            "unentered": timetrack.unentered(db, timetrack.ALL if everyone else client),
         }
 
 
@@ -267,6 +269,11 @@ def _needs_you(client: str | None = None) -> dict | None:
         ),
         (len(w["people"]), "suggested person to confirm", "suggested people to confirm"),
         (w["folders"], "folder not matched to a project", "folders not matched to a project"),
+        (
+            len(w["unentered"]),
+            "day not entered in your time tracker",
+            "days not entered in your time tracker",
+        ),
     ]
     says = [f"{n} {one if n == 1 else many}" for n, one, many in parts if n]
     return {"count": sum(n for n, *_ in parts), "says": says} if says else None

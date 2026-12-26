@@ -46,6 +46,9 @@ def clean():
     with db.engine().begin() as c:
         for table in reversed(Base.metadata.sorted_tables):
             c.execute(text(f"DELETE FROM {table.name}"))
+    from ledger import timetrack
+
+    timetrack._UNENTERED.clear()
     yield
 
 

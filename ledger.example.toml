@@ -65,6 +65,7 @@
 # possible_gap_minutes = 60              # quick prompts this close together: possible time; 0: off
 # ticket_from_prompts = false            # counted time takes the ticket prompts named (else the branch's); false: flag only
 # unattended_minutes = 0                 # replies this long after a prompt, with no new one: flagged, kept or dropped; 0: off
+# unentered_days = 0                    # days back to list days not entered in a tracker under Needs you; 0: off
 # time_tracker = ""                       # your time tracker's name (Toggl, Harvest…); per client on the board
 # client_token_file = ""                 # where Claude Code's hook reads its token; empty:
 #                                          # $CLAUDE_CONFIG_DIR/ledger-token, else ~/.ledger-token

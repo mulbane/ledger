@@ -4,6 +4,13 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.11
+
+- **Days not entered stay in view** (#87). With `unentered_days` set, days with time that aren't
+  in a client's time tracker yet are listed under Needs you on Today, and in the count beside
+  it, until they're entered, even after their week has gone by. `time_week` gives sessions the
+  same list (`not_entered`). Off by default.
+
 ## 0.4.10
 
 - **Session notes follow your settings** (#88). The CLAUDE.md and AGENTS.md notes Ledger serves

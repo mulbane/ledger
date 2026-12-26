@@ -71,7 +71,11 @@ it reads `time_day`, looks up what you were doing around each uncertain stretch 
 branch-only row in its own session log, and shows you one list with a suggestion for each (keep,
 drop, or move to another ticket). Say yes, or fix what's wrong, and it applies the lot at once
 (`settle_day`). [The week](#the-week) is the backstop: it shows any day not entered yet, or
-changed since it was entered.
+changed since it was entered. With `unentered_days` set (say 14), a day with time that isn't in
+the client's tracker yet stays under **Needs you** on Today, with the count beside it, until it's
+entered, even after its week has gone by; sessions get the same list from `time_week`
+(`not_entered`). A day you won't enter leaves the list once its time is removed or marked not
+billable.
 
 Time on a branch without a ticket (say `dev`) shows as **No ticket · on `dev`**. Only common base
 branch names are kept (`main`, `dev`, `develop`…); any other branch without a ticket shows as

@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # Computed time takes the ticket the session's prompts named, else the branch's. Off: the
     # branch's ticket, and a row whose prompts named others says so.
     ticket_from_prompts: bool = False
+    # Days with time not yet entered into a client's time tracker, this many days back from
+    # yesterday: listed under Needs you and in `time_week`. 0: off (the Week page still shows
+    # its own week's).
+    unentered_days: int = 0
     time_tracker: str = ""  # the time tracker's name (e.g. Toggl, Harvest); per client on the board
 
     # ---- standups -----------------------------------------------------------------------

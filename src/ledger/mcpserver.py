@@ -568,7 +568,9 @@ def build(*, trusted: bool = False) -> MCPServer:
     def time_week(ctx: Context, client: str, date: str = "") -> str:
         """The week (Monday to Sunday) containing `date`, for a client or every client together
         (client "all": with each client's total): each day's total, whether it was entered
-        yet or changed since, and proposals waiting."""
+        yet or changed since, and proposals waiting. `not_entered`, if this instance looks back
+        (`unentered_days`): every day before today with time not in the client's tracker yet,
+        this week's and earlier ones'; check and enter those too."""
 
         def fn(db):
             d = _date.fromisoformat(date) if date else _today()
@@ -587,6 +589,14 @@ def build(*, trusted: bool = False) -> MCPServer:
                 ],
                 "minutes": round(w["minutes"]),
                 "by_client": [{"client": c, "minutes": round(m)} for c, m in w["by_client"]],
+                "not_entered": [
+                    {
+                        "client": u["client"],
+                        "date": u["day"].isoformat(),
+                        "minutes": round(u["minutes"]),
+                    }
+                    for u in timetrack.unentered(db, _client_or_all(db, client))
+                ],
             }
 
         return run(ctx, fn)

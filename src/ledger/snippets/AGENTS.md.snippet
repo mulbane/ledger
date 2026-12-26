@@ -30,8 +30,7 @@ tracker.
   those times). Show me ONE list with a suggestion per item (keep, drop, or move to a ticket),
   then apply my answers in one `settle_day`. A row's `worked` span is already counted: never add
   time for it again. Then enter the day and `mark_entered`; for a day already in the tracker,
-  `mark_entered` with its `entries`. On Fridays, `time_week` too: any day not entered, or changed
-  since, gets the same check.
+  `mark_entered` with its `entries`. On Fridays, `time_week` too: any day not entered, or changed since, and any day in its `not_entered`, gets the same check.
 - Standup: call `standup` with the client, write it from the facts and the tracker, show it to me,
   and save it with `save_standup` only after I approve it.
 - People: name them by role in Ledger ("the platform owner"). If the brief has `people` (the
