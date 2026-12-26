@@ -481,11 +481,12 @@ _DANGLING = {
 
 
 def first_clause(text: str, limit: int = 110) -> str:
-    """The first clause of a sentence, as a standup line says it: up to the first "; ", ". ",
-    ": " or " — ", and if that's still long, up to the last ", " or " and " within `limit`.
-    Never cut mid-phrase: a long clause with no break stays whole."""
+    """The first clause of a sentence, as a standup line says it: up to the first "; ", ". " or
+    " — ", and if that's still long, up to the last ", " or " and " within `limit`. Not at a
+    colon: what follows one is usually the point ("changed after review: the tech lead has to
+    approve it again"). Never cut mid-phrase: a long clause with no break stays whole."""
     text = " ".join(text.split())
-    for sep in ("; ", ". ", ": ", " — "):
+    for sep in ("; ", ". ", " — "):
         cut = text.find(sep)
         if cut >= 12:
             text = text[:cut]

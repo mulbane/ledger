@@ -845,7 +845,9 @@ def test_the_draft_says_why_a_ticket_is_blocked_and_reads_cleanly(s):
         "**Blocked: Invoice rounding (ABC-2).** Waiting on finance to choose the rule. "
         "Blocked since "
     )
-    assert "Blocked on: Waiting on finance to choose the rule." in out["details"]
+    line = "ABC-2 Invoice rounding: blocked. Waiting on finance to choose the rule."
+    assert line in out["details"]
+    assert "Blocked on" not in out["details"]
     assert ".;" not in out["details"] and ".." not in out["details"], out["details"]
     line = (
         "ABC-1 Enable retries for webhooks: in progress, about 3 hours. "
@@ -964,3 +966,42 @@ def test_standup_notes_are_grouped_by_where_work_stands(s, monkeypatch):
         "In progress:",
     ], out["details"]
     assert "- ACME-42 Retry limits: needs re-approval." in out["details"]
+
+
+def test_standup_drafts_say_a_blocker_once_and_keep_what_follows_a_colon(s, monkeypatch):
+    """#97: a blocked ticket's note and its waiting_on say "waiting on" once, and its notes line
+    doesn't repeat "blocked". #98: a note isn't cut at a colon, where its point usually is."""
+    monkeypatch.setattr(s, "free_text_allowed", [*s.free_text_allowed, "blockers"])
+    from ledger.rules import first_clause
+
+    note = "Approved, then changed after review: the tech lead has to approve it again"
+    assert first_clause(note) == note + "."
+    tz = _tz(s)
+    d = (datetime.now(tz) - timedelta(days=1)).date()
+
+    def at(h, m=0):
+        return datetime.combine(d, datetime.min.time(), tzinfo=tz).replace(hour=h, minute=m)
+
+    with session() as db:
+        service.add_project(db, "billing-api", client="Acme Robotics")
+        work.record(
+            db, "billing-api", tracker_id="ACME-42", state="needs re-approval", source="x",
+            title="Retry limits", at=at(10).isoformat(), update=note,
+        )  # fmt: skip
+        work.record(
+            db, "billing-api", tracker_id="ACME-51", state="blocked", source="x",
+            title="Invoice rounding", at=at(14).isoformat(),
+            update="Waiting on whether rounding follows the customer's currency",
+            waiting_on="the finance lead",
+        )  # fmt: skip
+        out = work.draft(db, "acme robotics", d + timedelta(days=1))
+    day = f"{at(14):%a}"
+    assert out["blockers"] == (
+        f"**Blocked: Invoice rounding (ACME-51).** Waiting on the finance lead since {day} "
+        "2:00 PM: whether rounding follows the customer's currency."
+    )
+    assert (
+        "- ACME-51 Invoice rounding: blocked. Waiting on whether rounding follows the customer's "
+        "currency." in out["details"]
+    )
+    assert f"- ACME-42 Retry limits: needs re-approval. {note}." in out["details"]

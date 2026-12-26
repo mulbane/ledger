@@ -1066,7 +1066,14 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
             b = blocker(db, pid[t["project"]], t["tracker_id"]) or {}
             said = [why]
             if b.get("waiting_on"):
-                said.append(f"Waiting on {b['waiting_on']} since {spoken_time(b['since'])}.")
+                waiting = f"Waiting on {b['waiting_on']} since {spoken_time(b['since'])}"
+                if why.lower().startswith("waiting on "):
+                    # The note already says what it waits for: say "waiting on" once (#97).
+                    said = [f"{waiting}: {why[len('waiting on ') :]}"]
+                elif why == "Blocked.":
+                    said = [f"{waiting}."]  # the heading already says it's blocked
+                else:
+                    said.append(f"{waiting}.")
             elif b.get("since"):
                 if said == ["Blocked."]:
                     said = []
@@ -1119,7 +1126,8 @@ def draft(db: Session, client: str, today: date | None = None) -> dict:
             head.append(f"merged into {t['parent']}")
         said = []
         if t["state"] == "blocked" and blocked_why.get(k):
-            said.append(f"Blocked on: {clause(blocked_why[k])}.")
+            # The line already says "blocked": the note says on what (#97).
+            said.append(cap(clause(blocked_why[k])) + ".")
         elif li.get("update"):
             said.append(cap(clause(li["update"])) + ".")
         if li.get("next"):

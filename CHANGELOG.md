@@ -4,6 +4,15 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.15
+
+- **A blocked ticket's standup draft says its blocker once** (#97). When the note already says
+  what it's waiting on, the blockers paragraph puts who and since in front of it ("Waiting on
+  the finance lead since Wed 2:00 PM: whether rounding…"), and the notes line no longer says
+  "blocked. Blocked on:".
+- **Standup drafts keep what follows a colon** (#98). A ticket's note was cut at its first
+  colon, often just before its point; drafts now cut at a sentence or semicolon, as before.
+
 ## 0.4.14
 
 - **The demo shows what's new since 0.3.6, and the screenshots are retaken** (#93). `ledger
