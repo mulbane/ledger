@@ -631,6 +631,94 @@ def time_client(db: Session, client: str) -> str:
     return client_name(db, client)
 
 
+def spelled_as(db: Session, client: str | None, *, besides: int | None = None) -> str | None:
+    """A client name as given to a project, spelled as the other projects already spell it, so a
+    capital doesn't split one client in two (#108). A new client keeps the given spelling."""
+    client = " ".join((client or "").split())
+    if not client:
+        return None
+    for p in projects(db, include_archived=True):
+        if p.id != besides and p.client and p.client.lower() == client.lower():
+            return p.client
+    return client
+
+
+def rename_client(db: Session, old: str, new: str, *, source: str) -> tuple[str, str]:
+    """Rename a client, or settle its spelling: its projects and everything kept under its name
+    (entered days, standup notes, session updates, its tracker and rounding, people, standup
+    days, the update reminder, its parent link and its own sub-clients' links, archived and
+    branch-ticket settings) move to the new name together. Every spelling of the old name
+    moves, so `rename acme Acme` joins a client split by a capital. Returns (old, new) as
+    spelled. Refused if the new name is another client's, or if two spellings each have a row
+    for the same day (say, a day entered under both): nothing changes then."""
+    import json
+
+    from sqlalchemy import update
+
+    from . import tracker as _tr
+    from .models import EnteredDay, SessionUpdate, StandupNote
+
+    check_cap(db, source)
+    name = _spelled(db, old)
+    new = " ".join((new or "").split())
+    if not new or new.lower() == NO_CLIENT.lower():
+        raise WriteRefused("Give the client's new name.")
+    check_text("client", new, limit=100)
+    a, b = name.lower(), new.lower()
+    every = projects(db, include_archived=True)
+    if a != b and any(p.client and p.client.lower() == b for p in every):
+        raise WriteRefused(f"{new} is already a client: rename to a name no client has.")
+    clashes = []
+    for model, cols in (
+        (EnteredDay, ("day",)),
+        (StandupNote, ("day",)),
+        (SessionUpdate, ("session_id", "day")),
+    ):
+        keys = [
+            tuple(getattr(r, c) for c in cols)
+            for r in db.scalars(select(model).where(func.lower(model.client).in_({a, b})))
+        ]
+        twice = sorted(k for k in set(keys) if keys.count(k) > 1)
+        clashes += [f"{model.__tablename__} {k[-1]}" for k in twice]
+    if clashes:
+        raise WriteRefused(
+            "Both spellings have a row for: " + ", ".join(clashes) + ". Remove one of each first."
+        )
+    for model in (Project, EnteredDay, StandupNote, SessionUpdate):
+        db.execute(
+            update(model)
+            .where(func.lower(model.client) == a)
+            .values(client=new)
+            .execution_options(synchronize_session="fetch")
+        )
+    if a != b:
+        row = db.get(Meta, _tr._key(name))
+        if row is not None:
+            if (stale := db.get(Meta, _tr._key(new))) is not None:
+                db.delete(stale)
+                db.flush()
+            row.key = _tr._key(new)
+        from .sessions import REMINDER_KEY
+
+        for key in (STANDUP_DAYS_KEY, PEOPLE_KEY, REMINDER_KEY):
+            table = _meta_json(db, key)
+            if a in table:
+                table[b] = table.pop(a)
+                _set_meta_json(db, key, table)
+        for key in (ARCHIVED_KEY, NO_BRANCH_TICKETS_KEY):
+            row = db.get(Meta, key)
+            if row is not None:
+                names = json.loads(row.value)
+                row.value = json.dumps(sorted(new if c.lower() == a else c for c in names))
+    parents = _meta_json(db, PARENTS_KEY)
+    if a in parents:
+        parents[b] = parents.pop(a)
+    parents = {k: (new if v.lower() == a else v) for k, v in parents.items()}
+    _set_meta_json(db, PARENTS_KEY, parents)
+    log(db, source, "rename client", None, f"{name} -> {new}")
+    return name, new
+
+
 def add_project(
     db: Session,
     name: str,
@@ -658,7 +746,7 @@ def add_project(
         raise WriteRefused(f"{name} is already a project.")
     p = Project(
         name=name,
-        client=(client or "").strip() or None,
+        client=spelled_as(db, client),
         dirs=[d.strip() for d in dirs or [] if d.strip()] or None,
         priority=int(priority),
         status="active",
@@ -711,6 +799,8 @@ def update_project(db: Session, name: str, *, source: str, **fields) -> Project:
         for text in v if isinstance(v, list) else [v]:
             if isinstance(text, str):
                 check_text(k, text, limit=settings().next_step_max if k == "next_step" else None)
+    if "client" in fields:
+        fields["client"] = spelled_as(db, fields["client"], besides=p.id)
     for k, v in fields.items():
         setattr(p, k, v)
     if fields.get("dirs"):

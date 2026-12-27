@@ -444,6 +444,22 @@ def client_tracker(
         typer.echo(f"  {k} = {v}")
 
 
+@client_app.command("rename")
+def client_rename(old: str, new: str):
+    """Rename a client: its projects and everything kept under its name (entered days, standup
+    notes, its tracker, people, schedule, reminder, parent link) move together. Also joins a
+    client split by a capital: `ledger client rename acme Acme`."""
+    from . import service
+    from .db import session
+
+    try:
+        with session() as db:
+            was, now = service.rename_client(db, old, new, source="cli")
+    except service.WriteRefused as e:
+        _fail(str(e))
+    typer.echo(f"{was} is now {now}.")
+
+
 @client_app.command("list")
 def client_list():
     """Clients, and which are archived."""

@@ -4,6 +4,14 @@ What changed in each release, newest first. Each PR adds a line under Unreleased
 
 ## Unreleased
 
+## 0.4.23
+
+- **A client keeps one spelling, and can be renamed** (#108). A project given an existing client
+  in other capitals joins it as spelled, instead of splitting it into a second client. New
+  `ledger client rename OLD NEW` moves a client's projects and everything kept under its name
+  (entered days, standup notes and updates, tracker and rounding, people, standup days,
+  reminder, parent links) together, and joins a client already split by a capital.
+
 ## 0.4.22
 
 - **A day changed after it was entered stays in view** (#106). With `unentered_days` set, an

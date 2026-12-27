@@ -55,6 +55,16 @@ stretch marked not billable is not billable for both. `ledger client parent "Glo
 Each client can have its own standup days and cadence (every weekday, every Monday, every other
 Thursday, or none), from the ⚙ on Today's Standup card. See [standups](standups.md).
 
+## Renaming a client
+
+A client is the name on its projects, in any capitals: a project given `acme robotics` joins
+Acme Robotics as it's already spelled. To rename one, use `ledger client rename OLD NEW`: its
+projects and everything kept under its name (entered days, standup notes and updates, its time
+tracker and rounding, people, standup days, reminder, and links to its parent or sub-clients)
+move together. It also joins a client split in two by a capital (from before 0.4.23):
+`ledger client rename acme Acme`. If both spellings have something for the same day, say a day
+entered under each, nothing changes and it says which: remove one, then rename.
+
 ## Archiving a client
 
 Stopped working for one? Archive it from its settings (or `ledger client archive NAME`): it leaves

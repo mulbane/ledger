@@ -14,13 +14,15 @@ from ledger.db import engine, session
 from ledger.kept import page_read
 
 #: Measured on the demo's data, with room to spare: well under what they were before (#105).
+#: The demo is laid out from today, so with `unentered_days` the counts change with the weekday:
+#: these hold on every day of the week (the most is on a Monday: the week for all clients ran 519).
 PAGES = {
-    "/": (140, 330),
+    "/": (140, 350),
     "/standups": (50, 110),
-    "/week?client=Acme+Robotics": (120, 175),
-    "/week?client=All+clients": (260, 460),
-    "/time/{d}?client=Acme+Robotics": (60, 110),
-    "/time/{d}?client=All+clients": (70, 250),
+    "/week?client=Acme+Robotics": (120, 210),
+    "/week?client=All+clients": (260, 600),
+    "/time/{d}?client=Acme+Robotics": (60, 125),
+    "/time/{d}?client=All+clients": (70, 310),
 }
 
 

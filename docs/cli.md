@@ -19,6 +19,7 @@ ledger db move --to <database URL>    # copy everything to another database (--f
 ledger seed-demo                  # made-up demo data and a demo / demo user
 ledger client archive <name>      # a client you stopped working for: off Today/Time, read-only, kept under Past clients
 ledger client unarchive <name>    # bring it back (ledger client list shows both)
+ledger client rename <old> <new>  # rename a client, with everything kept under its name
 ledger client tracker <name> --name Harvest --where "Acme workspace"   # where its time goes
 ledger client tracker <name> --round 6 --round-mode nearest --carry    # how its time rounds
 ledger client tracker <name> --entry session   # a session enters its time ("hand": you do)
